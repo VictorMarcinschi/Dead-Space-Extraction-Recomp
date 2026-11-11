@@ -1378,6 +1378,46 @@ void cellGcmResetFlipStatus(PPUContext&, u8*) { g_flip_status.store(1, std::memo
 // cellGcmGetLastFlipTime(): system time (microseconds) of the last flip.
 void cellGcmGetLastFlipTime(PPUContext& ctx, u8*) { ctx.r[3] = u64(g_last_flip_time_us.load(std::memory_order_relaxed)); }
 
+// RSX hardware cursor (Dead Space Extraction, 2026-11-11: the on-screen pointer of its menus and of the
+// rail gun). cellGcmInitCursor(), cellGcmSetCursorImageOffset(io offset of a 64x64 ARGB image),
+// cellGcmSetCursorPosition(x, y) in display pixels, cellGcmSetCursorEnable / Disable, cellGcmUpdateCursor()
+// (latches the changes). The state is kept and logged (the position at most twice a second, or every
+// change with RFOM_CURSOR_LOG=1); **the cursor is not drawn yet** (present path: to do).
+struct GcmCursor { bool enabled = false; s32 x = 0, y = 0; u32 image = 0; };
+GcmCursor g_cursor;  // g_mutex
+void cellGcmInitCursor(PPUContext& ctx, u8*) {
+    log(Log::Info, "cellGcmInitCursor (hardware cursor: tracked, not drawn yet)");
+    ctx.r[3] = CELL_OK;
+}
+void cellGcmSetCursorImageOffset(PPUContext& ctx, u8*) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_cursor.image != u32(ctx.r[3])) log(Log::Info, "cellGcmSetCursorImageOffset(%08X)", u32(ctx.r[3]));
+    g_cursor.image = u32(ctx.r[3]);
+    ctx.r[3] = CELL_OK;
+}
+void cellGcmSetCursorPosition(PPUContext& ctx, u8*) {
+    static const bool every = std::getenv("RFOM_CURSOR_LOG") != nullptr;
+    static std::chrono::steady_clock::time_point last;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    const s32 x = s32(ctx.r[3]), y = s32(ctx.r[4]);
+    const auto now = std::chrono::steady_clock::now();
+    if ((x != g_cursor.x || y != g_cursor.y) && (every || now - last > std::chrono::milliseconds(500))) {
+        last = now;
+        log(Log::Info, "gcm cursor at %d, %d%s", x, y, g_cursor.enabled ? "" : " (disabled)");
+    }
+    g_cursor.x = x; g_cursor.y = y;
+    ctx.r[3] = CELL_OK;
+}
+void cursor_enable(PPUContext& ctx, bool on) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_cursor.enabled != on) log(Log::Info, "gcm cursor %s (at %d, %d)", on ? "enabled" : "disabled", g_cursor.x, g_cursor.y);
+    g_cursor.enabled = on;
+    ctx.r[3] = CELL_OK;
+}
+void cellGcmSetCursorEnable(PPUContext& ctx, u8*) { cursor_enable(ctx, true); }
+void cellGcmSetCursorDisable(PPUContext& ctx, u8*) { cursor_enable(ctx, false); }
+void cellGcmUpdateCursor(PPUContext& ctx, u8*) { ctx.r[3] = CELL_OK; }
+
 // Flips complete as soon as the FIFO reaches them, so there is nothing to wait for.
 void cellGcmSetWaitFlip(PPUContext& ctx, u8*) { ctx.r[3] = CELL_OK; }
 
@@ -1756,6 +1796,12 @@ void register_cell_gcm_sys() {
     register_import(m, "cellGcmGetFlipStatus", cellGcmGetFlipStatus);
     register_import(m, "cellGcmResetFlipStatus", cellGcmResetFlipStatus);
     register_import(m, "cellGcmGetLastFlipTime", cellGcmGetLastFlipTime);
+    register_import(m, "cellGcmInitCursor", cellGcmInitCursor);
+    register_import(m, "cellGcmSetCursorImageOffset", cellGcmSetCursorImageOffset);
+    register_import(m, "cellGcmSetCursorPosition", cellGcmSetCursorPosition);
+    register_import(m, "cellGcmSetCursorEnable", cellGcmSetCursorEnable);
+    register_import(m, "cellGcmSetCursorDisable", cellGcmSetCursorDisable);
+    register_import(m, "cellGcmUpdateCursor", cellGcmUpdateCursor);
     register_import(m, "cellGcmSetVBlankHandler", cellGcmSetVBlankHandler);
     register_import(m, "cellGcmSetTile", cellGcmSetTile);
     register_import(m, "cellGcmSetZcull", cellGcmSetZcull);

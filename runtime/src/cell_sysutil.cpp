@@ -125,17 +125,24 @@ void cellSysutilCheckCallback(PPUContext& ctx, u8*) {
 // "please wait") stays open until the game closes it, and the callback then gets BUTTON_NONE.
 // RFOM_MSGDIALOG_ANSWER=no answers YES/NO dialogs with NO.
 constexpr u32 CELL_MSGDIALOG_ERROR_PARAM = 0x8002B301, CELL_MSGDIALOG_ERROR_DIALOG_NOT_OPENED = 0x8002B302;
-constexpr s32 CELL_MSGDIALOG_BUTTON_NONE = -1, CELL_MSGDIALOG_BUTTON_OK = 1, CELL_MSGDIALOG_BUTTON_YES = 1, CELL_MSGDIALOG_BUTTON_NO = 2;
+constexpr s32 CELL_MSGDIALOG_BUTTON_NONE = -1, CELL_MSGDIALOG_BUTTON_OK = 1, CELL_MSGDIALOG_BUTTON_YES = 1, CELL_MSGDIALOG_BUTTON_NO = 2,
+              CELL_MSGDIALOG_BUTTON_ESCAPE = 3;
 struct MsgDialog { bool open = false; u32 callback = 0, userdata = 0; } g_dialog;  // g_cb_mutex
 
-void open_dialog(PPUContext& ctx, u32 button_type, const std::string& text, u32 callback, u32 userdata) {
+void open_dialog(PPUContext& ctx, u32 button_type, const std::string& text, u32 callback, u32 userdata, bool cancel_ok = false, u32 type = 0) {
     static const bool answer_no = [] { const char* e = std::getenv("RFOM_MSGDIALOG_ANSWER"); return e && (e[0] == 'n' || e[0] == 'N'); }();
     std::string one_line = text;
     std::replace(one_line.begin(), one_line.end(), '\n', '|');
     std::lock_guard<std::mutex> lk(g_cb_mutex);
-    if (button_type == 0) {
+    if (button_type == 0 && cancel_ok) {
+        // No buttons, cancel allowed: a notice the player dismisses with the back button (Extraction's "saves data
+        // automatically" text; the game waits for it). Dismissed at once: the callback gets BUTTON_ESCAPE.
+        log(Log::Info, "msg dialog (notice, type %X): \"%s\" -> dismissed (no dialog UI yet)", type, one_line.c_str());
+        g_dialog = {};
+        if (callback) g_deferred.push_back({callback, u64(s64(CELL_MSGDIALOG_BUTTON_ESCAPE)), userdata});
+    } else if (button_type == 0) {
         g_dialog = {true, callback, userdata};
-        log(Log::Info, "msg dialog (no buttons, open until the game closes it): \"%s\"", one_line.c_str());
+        log(Log::Info, "msg dialog (no buttons, cancel disabled, type %X; open until the game closes it): \"%s\"", type, one_line.c_str());
     } else {
         const s32 button = button_type == 1 ? (answer_no ? CELL_MSGDIALOG_BUTTON_NO : CELL_MSGDIALOG_BUTTON_YES) : CELL_MSGDIALOG_BUTTON_OK;
         log(Log::Info, "msg dialog (%s): \"%s\" -> answered %s (no dialog UI yet)", button_type == 1 ? "YES / NO" : "OK", one_line.c_str(),
@@ -149,7 +156,7 @@ void cellMsgDialogOpen2(PPUContext& ctx, u8* base) {
     const u32 type = u32(ctx.r[3]), msg = u32(ctx.r[4]);
     if (!msg) { ctx.r[3] = CELL_MSGDIALOG_ERROR_PARAM; return; }
     const std::string text(reinterpret_cast<const char*>(base + msg), strnlen(reinterpret_cast<const char*>(base + msg), 512));
-    open_dialog(ctx, (type >> 4) & 7, text, u32(ctx.r[5]), u32(ctx.r[6]));  // CELL_MSGDIALOG_TYPE_BUTTON_TYPE_*: 0 none, 1 YESNO, 2 OK
+    open_dialog(ctx, (type >> 4) & 7, text, u32(ctx.r[5]), u32(ctx.r[6]), !(type & 0x80), type);  // CELL_MSGDIALOG_TYPE_BUTTON_TYPE_*: 0 none, 1 YESNO, 2 OK
 }
 void cellMsgDialogOpenErrorCode(PPUContext& ctx, u8*) {
     char text[64];
@@ -160,6 +167,7 @@ void cellMsgDialogOpenErrorCode(PPUContext& ctx, u8*) {
 void cellMsgDialogClose(PPUContext& ctx, u8*) {
     std::lock_guard<std::mutex> lk(g_cb_mutex);
     if (!g_dialog.open) { ctx.r[3] = CELL_MSGDIALOG_ERROR_DIALOG_NOT_OPENED; return; }
+    log(Log::Info, "msg dialog closed by the game");
     if (g_dialog.callback) g_deferred.push_back({g_dialog.callback, u64(s64(CELL_MSGDIALOG_BUTTON_NONE)), g_dialog.userdata});
     g_dialog = {};
     ctx.r[3] = CELL_OK;

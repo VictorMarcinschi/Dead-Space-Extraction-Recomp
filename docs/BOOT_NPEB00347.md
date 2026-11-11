@@ -95,3 +95,49 @@ right, cross after each; neither BACK nor CONTINUE ever becomes white). Candidat
    Rating field is empty).
 Also to check against console footage: the title screen may lack its logo, and the menus have no frames or
 panels (0 draws are skipped, so a missing element would be a blend / texture problem, not a skipped draw).
+
+## 2026-11-11 (evening): the VALID.EDAT check, save system on, Select Profile (dse_boot09 .. 16)
+
+**Why the chapter briefing took no input: the game ran without its save system.** `sub_000D4178` (boot) calls
+`sub_002B8AC0` (the VALID.EDAT check, see above) and then, only when the check's byte is 0, `sub_002B76C8` (the
+save-data manager: `%s/DATA_DSE/SYSIMAGE`, the `enginex_*` save callbacks, a 0xC800-byte buffer) and
+`sub_002B8908` (trophies, NPWR01462). The compare is `strcmp(file text, sprintf("%s %s %s", three strings of the
+executable))` at 0x002B8C90; its result is tested at 0x002B8C98.
+- **Game patch: hook 0x002B8C98 makes the result 0** (`dse_edat_compare_hook`,
+  `RFOM_DSE_EDAT_CHECK=0` off, four code words checked). dse_boot09: "VALID.EDAT compare failed ... treated as
+  equal", then `sceNpTrophyInit`, `cellSaveDataListAutoSave` (prefix `NPEB00347-AUTO`, 0 saves, the fixed callback
+  ends the operation) and three `cellSaveDataAutoLoad("NPEB00347-AUTO0..2")` (no save: the status callback
+  returns -4, the game's "no data" answer).
+- Story Mode now leads to **Select Profile** (three "New Profile" slots, BACK / CREATE) instead of straight to
+  the briefing.
+
+**Added on the way:** `cellSaveDataFixedSave2` / `FixedLoad2` (ListAuto without the errDialog argument; not called
+yet), `cellMsgDialogOpen2` / `OpenErrorCode` / `Close` / `Abort` / progress calls with deferred callbacks from
+`cellSysutilCheckCallback` (no dialog UI: text logged, button dialogs answered YES / OK, a no-button notice
+with cancel allowed is dismissed, one with cancel disabled stays until the game closes it), `cellL10n`
+(`l10n_get_converter`, `l10n_convert_str`, `UCS2stoUTF8s`: UTF-8 / UTF-16 / UCS-2 / ISO-8859-1), the RSX hardware
+cursor calls (`cellGcmInitCursor`, `SetCursorPosition`, ...: state kept and logged; **the game does not call
+them**, so its pointer is its own drawing). The game's autosave notice is a type 0x81 dialog (no buttons, cancel
+disabled) that the game opens and closes itself during boot.
+
+**SPU, static list v1** (`tools/spurecomp/images_NPEB00347.txt`): both embedded ELFs, 4 images, 61 functions,
+6,886 instructions, 1 undecodable word; linked into `rfom.exe` (`generated_spu`). **Not verified yet**: the runs
+above used `RFOM_SPU_RECOMPILED=0`; a lockstep run (`RFOM_SPU_LOCKSTEP=1`) is the next SPU step.
+
+**Open: the menus are driven by a pointer that is not visible.** Measured with scripted stick values and
+`tools/shots/RegionBrightness.java` (which entry is white in each screenshot):
+- at rest the entry under the screen centre is lit (Select Profile: the middle slot);
+- left stick fully right for 4 s: the lit entry goes middle -> right slot -> none within 40 flips (dse_boot13);
+- lx=149 with ly stepped 195 / 210 / 225 / 240 / 250 / 255 (1 s each): the middle slot goes dark and **CREATE is
+  lit in one sample** 20 flips later (dse_boot14);
+- lx=139, ly=160 for 5 s: the middle slot stays lit (dse_boot15: a dead zone, or too small a move);
+- lx=149, ly=233 for 4 s with cross at 2 s and 3 s: nothing lit afterwards, still Select Profile (dse_boot16).
+So the left stick moves a pointer and cross did not act on CREATE in passing; whether the stick sets a position
+or a speed is **not settled** (boot14 fits both, boot15 / 16 disagree with the simple forms of each), and the
+pointer is never drawn (a render gap, or hidden for a controller). `sub_00473438` is the controller assignment
+(cellPadPeriphGetInfo at object + 0x944, pad data at + 0x540 + port * 0x84, Move through cellGemGetState), not
+the pointer. Flip numbers do not map to script seconds reliably between runs (t = 50 s was flip ~2950 in one
+run and ~3110 in the next): use `RFOM_PAD_LIVE` or more samples for timing.
+**Next:** find the pointer's coordinates (the readers of the pad data's stick bytes, or a memory diff between two
+stick positions), log them, then drive the menus by position; find why the pointer sprite is not drawn. On PC
+the pointer is the natural place for the mouse.

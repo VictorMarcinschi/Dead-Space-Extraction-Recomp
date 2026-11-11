@@ -9,6 +9,7 @@
 #include <cstring>
 #include <ctime>
 #include <string>
+#include <vector>
 
 namespace rfom::hle {
 
@@ -280,6 +281,83 @@ void cellHttpClientPollConnections(PPUContext& ctx, u8*) {
     ctx.r[3] = CELL_OK;
 }
 
+
+// --- cellL10n (Dead Space Extraction, 2026-11-11: save-data titles) ------------------------------------
+// l10n_get_converter(src code, dst code) -> converter id; l10n_convert_str(cd, src, u32* src_len, dst,
+// u32* dst_len); UCS2stoUTF8s(const u16* src, u32* src_len, u8* dst, u32* dst_len). Lengths are in code
+// units; *dst_len is the capacity on entry and the units written on return (dst NULL: the units needed).
+// Supported: UTF-8, UTF-16 / UCS-2 (big-endian, as in guest memory), ISO-8859-1. Results: 0 ConversionOK,
+// 1 SRCIllegal, 2 DSTExhausted, 1045 ConverterUnknown.
+constexpr u32 L10N_UTF8 = 0, L10N_UTF16 = 1, L10N_UCS2 = 3, L10N_ISO_8859_1 = 5;
+constexpr u32 kL10nOk = 0, kL10nSrcIllegal = 1, kL10nDstExhausted = 2, kL10nConverterUnknown = 1045;
+bool l10n_code_ok(u32 c) { return c == L10N_UTF8 || c == L10N_UTF16 || c == L10N_UCS2 || c == L10N_ISO_8859_1; }
+
+u32 l10n_convert(u8* base, u32 src_code, u32 dst_code, u32 src, u32 psrc_len, u32 dst, u32 pdst_len) {
+    if (!l10n_code_ok(src_code) || !l10n_code_ok(dst_code)) {
+        static bool warned = false;
+        if (!warned) { warned = true; log(Log::Warn, "cellL10n: conversion %u -> %u is not implemented", src_code, dst_code); }
+        return kL10nConverterUnknown;
+    }
+    if (!src || !psrc_len || !pdst_len) return kL10nSrcIllegal;
+    const u32 n = ld32(base, psrc_len);
+    std::vector<u32> cps;
+    for (u32 i = 0; i < n;) {
+        if (src_code == L10N_UTF8) {
+            const u8 b = base[src + i];
+            u32 len = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : (b >> 3) == 30 ? 4 : 0;
+            if (!len || i + len > n) return kL10nSrcIllegal;
+            u32 cp = len == 1 ? b : b & (0xFF >> (len + 1));
+            for (u32 k = 1; k < len; k++) {
+                if ((base[src + i + k] & 0xC0) != 0x80) return kL10nSrcIllegal;
+                cp = (cp << 6) | (base[src + i + k] & 0x3F);
+            }
+            cps.push_back(cp);
+            i += len;
+        } else if (src_code == L10N_ISO_8859_1) {
+            cps.push_back(base[src + i++]);
+        } else {
+            u32 cp = read_be16(base + src + 2 * i++);
+            if (src_code == L10N_UTF16 && cp >= 0xD800 && cp < 0xDC00 && i < n) {
+                const u32 lo = read_be16(base + src + 2 * i);
+                if (lo >= 0xDC00 && lo < 0xE000) { cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00); i++; }
+            }
+            cps.push_back(cp);
+        }
+    }
+    const u32 cap = dst ? ld32(base, pdst_len) : 0xFFFFFFFFu;
+    u32 out = 0;
+    bool full = false;
+    auto put8 = [&](u32 v) { if (out < cap) { if (dst) base[dst + out] = u8(v); out++; } else full = true; };
+    auto put16 = [&](u32 v) { if (out < cap) { if (dst) write_be16(base + dst + 2 * out, u16(v)); out++; } else full = true; };
+    for (u32 cp : cps) {
+        if (dst_code == L10N_UTF8) {
+            const u32 need = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+            if (out + need > cap) { full = true; break; }
+            if (need == 1) put8(cp);
+            else if (need == 2) { put8(0xC0 | (cp >> 6)); put8(0x80 | (cp & 0x3F)); }
+            else if (need == 3) { put8(0xE0 | (cp >> 12)); put8(0x80 | ((cp >> 6) & 0x3F)); put8(0x80 | (cp & 0x3F)); }
+            else { put8(0xF0 | (cp >> 18)); put8(0x80 | ((cp >> 12) & 0x3F)); put8(0x80 | ((cp >> 6) & 0x3F)); put8(0x80 | (cp & 0x3F)); }
+        } else if (dst_code == L10N_ISO_8859_1) {
+            put8(cp < 0x100 ? cp : '?');
+        } else if (cp >= 0x10000 && dst_code == L10N_UTF16) {
+            if (out + 2 > cap) { full = true; break; }
+            put16(0xD800 + ((cp - 0x10000) >> 10)); put16(0xDC00 + ((cp - 0x10000) & 0x3FF));
+        } else {
+            put16(cp < 0x10000 ? cp : '?');
+        }
+        if (full) break;
+    }
+    st32(base, pdst_len, out);
+    return full ? kL10nDstExhausted : kL10nOk;
+}
+void l10n_get_converter(PPUContext& ctx, u8*) { ctx.r[3] = ((u32(ctx.r[3]) & 0xFFFF) << 16) | (u32(ctx.r[4]) & 0xFFFF); }
+void l10n_convert_str(PPUContext& ctx, u8* base) {
+    const u32 cd = u32(ctx.r[3]);
+    ctx.r[3] = l10n_convert(base, cd >> 16, cd & 0xFFFF, u32(ctx.r[4]), u32(ctx.r[5]), u32(ctx.r[6]), u32(ctx.r[7]));
+}
+void UCS2stoUTF8s(PPUContext& ctx, u8* base) {
+    ctx.r[3] = l10n_convert(base, L10N_UCS2, L10N_UTF8, u32(ctx.r[3]), u32(ctx.r[4]), u32(ctx.r[5]), u32(ctx.r[6]));
+}
 } // namespace
 
 void register_cell_misc() {
@@ -314,6 +392,9 @@ void register_cell_misc() {
     register_import(m, "sceNpTrophyGetGameProgress", sceNpTrophyGetGameProgress);
     for (const char* n : {"sceNpTrophyDestroyContext", "sceNpTrophyDestroyHandle", "sceNpTrophyAbortHandle"})
         register_import(m, n, sceNpTrophyOk);
+    register_import("cellL10n", "l10n_get_converter", l10n_get_converter);
+    register_import("cellL10n", "l10n_convert_str", l10n_convert_str);
+    register_import("cellL10n", "UCS2stoUTF8s", UCS2stoUTF8s);
     register_import("sys_net", "sys_net_free_thread_context", sys_net_free_thread_context);
     register_import("cellHttp", "cellHttpClientPollConnections", cellHttpClientPollConnections);
 }
