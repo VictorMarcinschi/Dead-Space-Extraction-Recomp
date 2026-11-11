@@ -392,7 +392,8 @@ void start_host_pad() {
 // Debugging aid: RFOM_PAD_SCRIPT="12.5:start,20:cross,..." presses buttons on port 0 for
 // 150 ms at the given number of seconds after cellPadInit; "40-100:lup" holds from 40 s to 100 s
 // (sticks: lup ldown lleft lright rleft rright; any button name works with a range too).
-struct ScriptedPress { double at, until; u16 d1, d2; u8 lx, ly, rx; u8 ry = 0x80; bool ry_set = false; bool live = false; };
+struct ScriptedPress { double at, until; u16 d1, d2; u8 lx, ly, rx; u8 ry = 0x80; bool ry_set = false; bool live = false;
+                       bool point = false; s32 px = 0, py = 0; };  // "a-b:point=x/y": an on-screen pointer target (display pixels)
 std::vector<ScriptedPress> g_script;
 std::mutex g_script_mutex;  // (RFOM_PAD_LIVE adds presses while the game reads them)
 std::chrono::steady_clock::time_point g_pad_epoch;
@@ -462,8 +463,24 @@ size_t parse_pad_items(const std::string& s, double offset, std::vector<Scripted
         if (item.empty()) { i = j + 1; continue; }
         size_t c = item.find(':');
         bool ok = false;
+        // "a-b:point=x/y": the game's on-screen pointer is held at display pixel (x, y) for that time
+        // (pad_script_point(); a title's pointer hook applies it: Dead Space Extraction's menus and aim).
+        if (c != std::string::npos && item.compare(c + 1, 6, "point=") == 0) {
+            const size_t slash = item.find('/', c);
+            if (slash != std::string::npos) {
+                const double at = std::atof(item.c_str()) + offset;
+                const size_t dash = item.find('-');
+                const double until = dash != std::string::npos && dash < c ? std::atof(item.c_str() + dash + 1) + offset : at + 0.5;
+                ScriptedPress p{at, until, 0, 0, 0x80, 0x80, 0x80};
+                p.point = true;
+                p.px = std::atoi(item.c_str() + c + 7);
+                p.py = std::atoi(item.c_str() + slash + 1);
+                out.push_back(p);
+                ok = true;
+            }
+        }
         // "a-b:rx=160" / "ry=" / "lx=" / "ly=": a stick axis at an exact value (measurements)
-        if (c != std::string::npos && item.size() > c + 4 && item[c + 3] == '=' &&
+        if (!ok && c != std::string::npos && item.size() > c + 4 && item[c + 3] == '=' &&
             (item[c + 1] == 'r' || item[c + 1] == 'l') && (item[c + 2] == 'x' || item[c + 2] == 'y')) {
             const double at = std::atof(item.c_str()) + offset;
             const size_t dash = item.find('-');
@@ -2260,6 +2277,15 @@ void r3_aim_hook(PPUContext& ctx, u8* base) {
 #endif
 }
 } // namespace
+
+// The pointer target a script item ("point=x/y" in RFOM_PAD_SCRIPT / RFOM_PAD_LIVE) holds right now.
+bool pad_script_point(s32& x, s32& y) {
+    const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_pad_epoch).count();
+    std::lock_guard<std::mutex> lk(g_script_mutex);
+    for (const auto& p : g_script)
+        if (p.point && t >= p.at && t < p.until) { x = p.px; y = p.py; return true; }
+    return false;
+}
 
 u32 pad0_digital_buttons() { return g_pad0_digital.load(std::memory_order_relaxed); }
 

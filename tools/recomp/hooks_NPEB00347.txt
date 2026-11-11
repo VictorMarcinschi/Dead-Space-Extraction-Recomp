@@ -8,3 +8,8 @@
 # 2026-11-11): the `cmpwi cr7,r3,0` after the strcmp in sub_002B8AC0. The runtime cannot decrypt the EDAT, so the
 # compare fails and the game runs without its save system; the hook makes the result "equal".
 hook 0x002B8C98
+
+# On-screen pointer (game_patches.cpp dse_pointer_hook): the entry of sub_004C7FB4, which turns the pointer's
+# normalised position into display pixels. The hook can set the position (pad script "point=x/y") or log it
+# (RFOM_DSE_POINTER_LOG=1); without either it changes nothing.
+hook 0x004C7FB4

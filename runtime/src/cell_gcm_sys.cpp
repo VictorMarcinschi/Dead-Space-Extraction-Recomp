@@ -699,6 +699,50 @@ void on_flip(rsx::Core& c, u32 buffer) {
     // (a capture run that asked for a screenshot of the flip its last frame ends with)
     std::string cap_shot_path;
     const bool cap_shot = rsx::capture_shot_path(cap_shot_path);
+    // RFOM_MEM_SNAP="flip[,flip...]:file{flip}.bin:addr+len[,addr+len...]" (hex ranges): the committed
+    // guest memory of those ranges written to a file at those flips (uncommitted pages as zeros), for
+    // comparing game state between two moments (tools/shots/MemDiff.java). Debugging aid; the files are
+    // game memory: keep them under gamedata\.
+    {
+        static const char* spec = std::getenv("RFOM_MEM_SNAP");
+        if (spec) {
+            static std::vector<u64> at;
+            static std::string path;
+            static std::vector<std::pair<u32, u32>> ranges;
+            static bool parsed = false;
+            if (!parsed) {
+                parsed = true;
+                const std::string s = spec;
+                const size_t c1 = s.find(':');
+                const size_t c2 = s.rfind(':');
+                if (c1 != std::string::npos && c2 != c1) {
+                    for (size_t i = 0; i < c1;) { at.push_back(std::strtoull(s.c_str() + i, nullptr, 10)); size_t j = s.find(',', i); if (j == std::string::npos || j > c1) break; i = j + 1; }
+                    path = s.substr(c1 + 1, c2 - c1 - 1);
+                    for (size_t i = c2 + 1; i < s.size();) {
+                        char* e;
+                        const u32 a = u32(std::strtoul(s.c_str() + i, &e, 16));
+                        const u32 n = *e == '+' ? u32(std::strtoul(e + 1, &e, 16)) : 0;
+                        if (n) ranges.emplace_back(a, n);
+                        if (*e != ',') break;
+                        i = size_t(e - s.c_str()) + 1;
+                    }
+                }
+                log(Log::Info, "RFOM_MEM_SNAP: %zu flips, %zu ranges -> %s", at.size(), ranges.size(), path.c_str());
+            }
+            if (std::find(at.begin(), at.end(), c.st.flips) != at.end()) {
+                std::string p = path;
+                if (size_t k = p.find("{flip}"); k != std::string::npos) p.replace(k, 6, std::to_string(c.st.flips));
+                if (std::FILE* out = std::fopen(p.c_str(), "wb")) {
+                    static const std::vector<u8> zeros(0x1000, 0);
+                    for (auto [a, n] : ranges)
+                        for (u32 off = 0; off < n; off += 0x1000)
+                            std::fwrite(mem::is_committed(a + off) ? mem::base() + a + off : zeros.data(), 1, std::min(0x1000u, n - off), out);
+                    std::fclose(out);
+                    log(Log::Info, "memory snapshot of flip %llu written to %s", (unsigned long long)c.st.flips, p.c_str());
+                }
+            }
+        }
+    }
     const bool env_shot = std::find(shot_at.begin(), shot_at.end(), c.st.flips) != shot_at.end();
     const bool png_shot = live_shot || cap_shot || env_shot;
     // RFOM_FEED=<file> (the autoplay cockpit's live view): the rendered frame scaled down to

@@ -186,5 +186,7 @@ std::string sfo_string(const std::string& key, const std::string& fallback = {})
 u32 sfo_int(const std::string& key, u32 fallback = 0);
 bool fs_hdd_game();          // PARAM.SFO CATEGORY "HG": installed in /dev_hdd0/game/<TITLE_ID>
 std::string fs_boot_path();  // argv[0] of the booted program
+// RFOM_PAD_SCRIPT / RFOM_PAD_LIVE "a-b:point=x/y": the pointer target (display pixels) held right now.
+bool pad_script_point(s32& x, s32& y);
 
 } // namespace rfom::hle

@@ -11,7 +11,10 @@
 // They hooked their own titles' addresses; re-derive for Dead Space Extraction, never just change the addresses.
 #include "modules.hpp"
 #include <rfom/runtime.hpp>
+#include <algorithm>
+#include <chrono>
 #include <cstdlib>
+#include <cstring>
 
 namespace rfom::hle {
 
@@ -45,6 +48,51 @@ void dse_edat_compare_hook(PPUContext& ctx, u8* base) {
     }
 }
 
+
+// On-screen pointer (2026-11-11). The menus and the rail gun follow a pointer the game keeps per player in
+// the 0x90-byte records at 0x00928A80 (normalised x / y at +0x40 / +0x44, 0.5 = centre; display pixels at
+// +0x50 / +0x54; an aim ray before them). sub_004C86F4 adds stick * sensitivity * frame time to x / y every
+// frame (or takes the Move's position), sub_004C7FB4 turns them into pixels. The hook at sub_004C7FB4's entry
+// (r3 = the cursor object, its record at +0x180) can set x / y:
+// - RFOM_PAD_SCRIPT / RFOM_PAD_LIVE "a-b:point=x/y" holds the pointer at that display pixel (test scripts);
+// - RFOM_DSE_POINTER_LOG=1 logs the position whenever it has moved, at most four times a second.
+// Without either it changes nothing. (The place for direct mouse aim later.)
+constexpr u32 kDsePointerHook = 0x004C7FB4;
+void dse_pointer_hook(PPUContext& ctx, u8* base) {
+    static const bool ok = [base] {
+        const bool bytes = read_be32(base + 0x004C7FB4) == 0x81625424u &&  // lwz r11,0x5424(r2)
+                           read_be32(base + 0x004C7FB8) == 0x81425420u &&  // lwz r10,0x5420(r2)
+                           read_be32(base + 0x004C7FBC) == 0x81030180u &&  // lwz r8,0x180(r3)
+                           read_be32(base + 0x004C7FC0) == 0x812B00ACu;    // lwz r9,0xAC(r11)
+        if (!bytes) log(Log::Info, "game patch: pointer hook off (code bytes differ)");
+        return bytes;
+    }();
+    if (!ok) return;
+    const u32 rec = ld32(base, u32(ctx.r[3]) + 0x180);
+    if (!rec || !mem::is_committed(rec + 0x54)) return;
+    s32 px, py;
+    if (pad_script_point(px, py)) {
+        const float x = std::clamp(float(px) / 1280.0f, 0.0f, 1.0f), y = std::clamp(float(py) / 720.0f, 0.0f, 1.0f);
+        u32 bx, by;
+        std::memcpy(&bx, &x, 4); std::memcpy(&by, &y, 4);
+        st32(base, rec + 0x40, bx);
+        st32(base, rec + 0x44, by);
+    }
+    static const bool log_on = std::getenv("RFOM_DSE_POINTER_LOG") != nullptr;
+    if (log_on) {
+        static u32 last_x = 0, last_y = 0;
+        static std::chrono::steady_clock::time_point last;
+        const u32 bx = ld32(base, rec + 0x40), by = ld32(base, rec + 0x44);
+        const auto now = std::chrono::steady_clock::now();
+        if ((bx != last_x || by != last_y) && now - last > std::chrono::milliseconds(250)) {
+            last = now; last_x = bx; last_y = by;
+            float x, y;
+            std::memcpy(&x, &bx, 4); std::memcpy(&y, &by, 4);
+            log(Log::Info, "pointer (record %08X): %.3f, %.3f = pixel %d, %d", rec, x, y, int(x * 1280.0f), int(y * 720.0f));
+        }
+    }
+}
+
 } // namespace
 
 // game.self's movie player is polling a movie (R3 only; no other title has the hook).
@@ -55,6 +103,7 @@ void r3_test_tools() {}
 
 void register_game_patches() {
     register_guest_hook(kDseEdatCompareHook, dse_edat_compare_hook);
+    register_guest_hook(kDsePointerHook, dse_pointer_hook);
 }
 
 }  // namespace rfom::hle

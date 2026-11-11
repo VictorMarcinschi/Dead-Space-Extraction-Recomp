@@ -141,3 +141,42 @@ run and ~3110 in the next): use `RFOM_PAD_LIVE` or more samples for timing.
 **Next:** find the pointer's coordinates (the readers of the pad data's stick bytes, or a memory diff between two
 stick positions), log them, then drive the menus by position; find why the pointer sprite is not drawn. On PC
 the pointer is the natural place for the mouse.
+
+## 2026-11-11 (night): the pointer found; a profile is created and saved; first 3D scene (dse_boot17 .. 21)
+
+**The pointer.** Found with memory snapshots at known stick positions (`RFOM_MEM_SNAP` + `tools/shots/MemDiff.java`:
+rest, stick right, rest, stick down, stick left) and a hardware write-watch (`RFOM_HW_WATCH=928AC0:4:w`):
+- one 0x90-byte record per player from **0x00928A80** (initialised for four players by `sub_004C8098`): an aim
+  ray (points and a direction) at +0x00 .. +0x3F, the **normalised position at +0x40 / +0x44** (0.5, 0.5 at rest;
+  0..1), a -1..1 copy at +0x48 / +0x4C, **display pixels at +0x50 / +0x54** (640, 360 at rest);
+- every frame `sub_004C8B48` (cursor object in r3, its record at +0x180) calls `sub_004C89E8` -> `sub_004C86F4`,
+  which adds `stick axis * sensitivity * frame time` to x / y for a controller (for a Move it takes the
+  controller's position), then `sub_004C7FB4`, which writes the pixels. The position **accumulates, stays when
+  the stick is released and clamps at the screen edges** (full deflection crosses the screen in well under a
+  second), which is what the earlier measurements could not tell apart;
+- the raw left stick as a float is at 0x0092DA20. The pointer sprite is still **not drawn**.
+- **Hook 0x004C7FB4** (`dse_pointer_hook`, four code words checked): `RFOM_PAD_SCRIPT` / `RFOM_PAD_LIVE` item
+  **`a-b:point=x/y`** holds the pointer at that display pixel; `RFOM_DSE_POINTER_LOG=1` logs it. Without either
+  the hook changes nothing. This is also where direct mouse aim will go.
+
+**The front end, by pointer** (pixels at 1280x720; cross confirms what is under the pointer):
+Press START -> Main Menu (cross: Story Mode has the default focus) -> **Select Profile** (slots at 300 / 580 /
+878, 195; BACK 498, 657; CREATE 746, 657) -> "Create new profile?" (Yes 635, 258; No 635, 415) -> the game saves
+(`cellSaveDataAutoSave("NPEB00347-AUTO1")`: ICON0.PNG 84,872 bytes and SYS-DATA 51,200 bytes, in
+`userdata\dev_hdd0\home\00000001\savedata\`) -> Main Menu (Story Mode 440, 134; Challenge Mode 875, 124; Options
+893, 425; Credits 878, 538; BACK 635, 657).
+With the save present (dse_boot21) each boot runs three `enginex_auto_load` threads; AUTO1 reads back
+(SYS-DATA, 51,200 bytes). Script used:
+`30:start,40:cross,50-52:point=580/195,51:cross,55-57:point=746/657,56:cross,62-64:point=440/134,63:cross,`
+`70-72:point=775/657,71:cross,...` (CONTINUE at 775, 657 repeated).
+
+**First 3D scene (dse_boot21).** After those presses the game opens `M00.MNC` and renders a scene: a figure in
+an engineering suit in a dark room with spot-lit suit lockers; **~1,430 draws per frame at 30.0 flips/s** (frame
+median 33.4 ms: the game's own rate in a level). The screenshots of flips 6200 and 7100 are identical: it waits
+for something (an overlay or prompt that is not visible, or input). Renderer gaps logged there, both skipping
+draws: **texture format 97** (142 draws per 150 frames) and **sampling the bound depth surface while writing it**
+(131 per 150 frames).
+
+Still to do, in this order: what the scene waits for (and the missing 2D layer: pointer sprite, menu panels,
+logo, prompts); the two renderer gaps; the SPU lockstep run (every run so far used `RFOM_SPU_RECOMPILED=0`);
+movie playback.
