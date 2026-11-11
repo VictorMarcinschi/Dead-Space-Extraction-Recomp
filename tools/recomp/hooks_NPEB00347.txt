@@ -1,0 +1,10 @@
+# rfom-recomp config for EBOOT.elf (Dead Space Extraction, NPEB00347 v01.00): runtime hooks (addresses only).
+# hook <addr>: rfom::guest_hook(ctx, base, addr) runs before that instruction.
+# Pass with: rfom-recomp --elf ... --out generated --config tools\recomp\hooks_NPEB00347.txt
+#
+# Every hook checks the code bytes it expects before it patches anything and has an off switch.
+
+# VALID.EDAT self-check (game_patches.cpp dse_edat_compare_hook, RFOM_DSE_EDAT_CHECK=0 off;
+# 2026-11-11): the `cmpwi cr7,r3,0` after the strcmp in sub_002B8AC0. The runtime cannot decrypt the EDAT, so the
+# compare fails and the game runs without its save system; the hook makes the result "equal".
+hook 0x002B8C98

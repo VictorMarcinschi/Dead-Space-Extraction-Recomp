@@ -1,0 +1,157 @@
+# Dead Space Extraction Recomp
+
+A native Windows build of **Dead Space Extraction** (PlayStation 3, 2010; Visceral Games and Eurocom), made by
+statically recompiling the game's own PowerPC and SPU code into C++ and compiling that into a Windows executable.
+There is no emulator underneath: the game's code runs as x86-64 code, the PS3's system libraries are
+reimplemented, and the RSX graphics chip's commands are translated to Direct3D 12.
+
+You need your own copy of the game. This repository contains no game code, no game assets, no firmware, no keys
+and nothing generated from them. You build the executable on your own PC from your own files; the result stays
+on your machine.
+
+**Target:** NPEB00347 (Europe, app version 01.00), the PS3 release that came with the Dead Space 2 Limited
+Edition (disc BLES01040, "Bonus Content").
+
+**Status: work in progress, not playable yet.** The game boots to its title screen, main menu and first chapter
+briefing; see [Status and known issues](#status-and-known-issues).
+
+## Screenshots
+
+Captured from the recompiled game running on Windows at 1280x720 (the game's own resolution); converted to JPEG
+only.
+
+![Title screen](docs/screenshots/title_screen.jpg)
+
+The title screen: the planet, the asteroid field and "Press START button", rendered through Direct3D 12 at 60
+frames per second.
+
+![Chapter 1 briefing](docs/screenshots/chapter1_briefing.jpg)
+
+The Chapter 1 briefing, "Worlds Apart", reached from the main menu's Story Mode.
+
+## What works so far
+
+- **The whole executable, as native code.** 24,580 PPU functions and 292 jump tables recompiled, with 0
+  unresolved indirect branches and 0 unsupported instructions. The two SPU programs embedded in the executable
+  (the surround mixer's SPURS task among them) are compiled ahead of time too; an SPU interpreter stays as a
+  logged safety net.
+- **The PS3 underneath.** Lv-2 kernel calls, SPURS (tasksets, event flags, queues), cellGcm and the RSX command
+  stream, cellFs with the game's HDD-game layout (`/dev_hdd0/game/NPEB00347`), libmixer audio, cellPad,
+  message dialogs and save data are reimplemented for Windows.
+- **Rendering.** The game draws through Sony's PSGL; its RSX commands are translated to Direct3D 12. The title
+  screen, the main menu and the chapter briefing render at a steady 60 flips per second with no skipped draws.
+- **Movies are skipped, not played.** The game's movie player (cellSail) is answered with empty sessions, so the
+  logo movie ends at once and the front end comes up. Real PAMF playback is on the to-do list.
+- **PlayStation Move and the PlayStation Eye** report "not connected"; the game is meant to be played with a
+  controller (and later a mouse for aiming).
+- **One small game patch,** documented and switchable: the boot-time `VALID.EDAT` self-check counts as passed,
+  because the runtime has no keys to decrypt that file (`RFOM_DSE_EDAT_CHECK=0` turns the patch off). If you
+  place a copy you decrypted yourself next to it as `VALID.EDAT.dec`, the game's own check passes and the patch
+  changes nothing.
+
+## What you need
+
+- Your own **Dead Space Extraction (NPEB00347)**, as installed by your own Dead Space 2 Limited Edition disc:
+  either a decrypted image of that disc's bonus-content volume or the game's folder (`PARAM.SFO`, `USRDIR/`, ...).
+- **RPCS3** (free) to decrypt one file you own: `USRDIR/EBOOT.BIN` -> `EBOOT.elf` (Utilities -> Decrypt PS3
+  Binaries). The game's NPDRM licence is a free one, so RPCS3 needs no RAP file for it.
+- A Windows 10/11 x64 PC with a CPU that supports AVX2 and a Direct3D 12 GPU.
+- **Build tools:** Visual Studio 2026 (v18) or its Build Tools with the C++ workload and the clang-cl
+  component, CMake 3.20+, Ninja, and the Windows SDK (for `dxc`). The Java tools in `tools/` need a JDK 21.
+- About 10 GB of free disk space (game files 3.5 GB, the recompiled code and the build the rest).
+
+## Building
+
+Everything is plain scripts; `build_tools.cmd` and `build_game.cmd` set up the Visual Studio x64 environment
+themselves.
+
+```bat
+:: 1. the host tools: recompilers, disc extractor, RSX replay and shader test
+build_tools.cmd
+
+:: 2. your files -> gamedata\NPEB00347\PS3_GAME
+::    (an already-decrypted image needs no key: pass any 32 hex digits)
+build\rfom-discdec.exe --iso <your image> --dkey <key file or hex> --extract gamedata\NPEB00347\PS3_GAME
+
+:: 3. decrypt gamedata\NPEB00347\PS3_GAME\USRDIR\EBOOT.BIN with RPCS3 to EBOOT.elf in the same folder
+
+:: 4. translate the PPU and SPU code to C++
+build\rfom-recomp.exe --elf gamedata\NPEB00347\PS3_GAME\USRDIR\EBOOT.elf --out generated --config tools\recomp\hooks_NPEB00347.txt
+build\rfom-spurecomp.exe --elf gamedata\NPEB00347\PS3_GAME\USRDIR\EBOOT.elf --images tools\spurecomp\images_NPEB00347.txt --out generated_spu
+
+:: 5. compile the game
+build_game.cmd
+
+:: 6. run
+build\rfom.exe --elf gamedata\NPEB00347\PS3_GAME\USRDIR\EBOOT.elf --game gamedata\NPEB00347
+```
+
+The pipeline, from your files to the executable:
+
+```
+your image ──rfom-discdec──▶ gamedata\NPEB00347\PS3_GAME
+EBOOT.BIN  ──RPCS3 decrypt──▶ EBOOT.elf
+        │
+ rfom-recomp      PowerPC ──▶ C++ in generated\        (hooks_NPEB00347.txt: game patches)
+ rfom-spurecomp   SPU     ──▶ C++ in generated_spu\    (images_NPEB00347.txt: the SPU programs)
+ cmake + ninja    + runtime (Lv-2 kernel, cell* libraries, SPURS) + RSX ──▶ Direct3D 12
+        │
+        ▼
+ build\rfom.exe   game data read from gamedata\NPEB00347 at run time
+```
+
+Useful switches for test runs: `--headless` (no window), `RFOM_MUTE=1` (no sound), `RFOM_SAIL_LOG=1` (log the
+movie player's events), `RFOM_PAD_SCRIPT=30:start,40:cross` (press buttons at given seconds).
+`tools\boot_headless.ps1 -Tag <name>` runs a bounded headless boot and keeps its log in `userdata\`.
+
+## Status and known issues
+
+It is an early port; nothing past the first chapter briefing has been reached yet.
+
+- **The chapter briefing takes no input.** Neither BACK nor CONTINUE responds to the d-pad, the stick or cross.
+  The screen may want the on-screen pointer the game uses for its Move and Wii controls; this is the current
+  work item (`docs/BOOT_NPEB00347.md`).
+- **Movies are skipped** (see above): no logo movie, no outro.
+- Only NPEB00347 version 01.00 is supported: the recompiled code and the game patch addresses are made for that
+  executable.
+- Windows only.
+- The front end has not been compared with footage of the console version yet (logo, menu panels).
+
+The engineering notes are in `docs/`: `DISCOVERY_NPEB00347.md` (what the game's files and executable contain)
+and `BOOT_NPEB00347.md` (every boot step, the cause and the fix, in order).
+
+## Repository layout
+
+| Path | What |
+|---|---|
+| `runtime/` | the PS3 underneath: Lv-2 kernel, cell* libraries, SPURS, audio, input, RSX -> Direct3D 12 renderer |
+| `launcher/` | the executable's entry point |
+| `tools/recomp/` | `rfom-recomp`, the PPU recompiler; `hooks_NPEB00347.txt`, the game patches |
+| `tools/spurecomp/` | `rfom-spurecomp`, the SPU recompiler; `images_NPEB00347.txt`, the SPU program list |
+| `tools/discdec/` | `rfom-discdec`, the disc image extractor |
+| `tools/rsx/` | RSX capture replay and shader tests |
+| `tools/ghidra/`, `tools/elf/` | analysis scripts for Ghidra and single-file Java ELF tools |
+| `tools/autoplay/` | an automated test bot (optional) |
+| `tests/` | recompiler, SPU, RSX and disc tests |
+| `third_party/` | SDL3 and liba52 (see `THIRD_PARTY_NOTICES.md`) |
+| `docs/` | discovery and boot notes, design notes, screenshots |
+| `gamedata/` | your files (git-ignored, never committed) |
+
+## Legal
+
+- This project is not affiliated with, endorsed or sponsored by Electronic Arts, Visceral Games, Eurocom or Sony
+  Interactive Entertainment.
+- **Dead Space** and **Dead Space Extraction** are trademarks of Electronic Arts Inc. The game was developed by
+  Visceral Games and Eurocom Entertainment Software and published by Electronic Arts. **PlayStation**, **PS3**,
+  **PlayStation Move**, **PlayStation Eye**, **DualShock** and **SIXAXIS** are trademarks of Sony Interactive
+  Entertainment Inc. **Cell Broadband Engine** is a trademark of Sony Interactive Entertainment Inc. **Windows**,
+  **DirectX** and **Direct3D** are trademarks of Microsoft Corporation. **Wii** is a trademark of Nintendo. Other
+  trademarks belong to their owners and are used here only to describe compatibility.
+- The screenshots show the game's own artwork and text, © 2010 Electronic Arts Inc.; they are included only to
+  document the project's progress.
+- No game code, assets, firmware or keys are included, nor anything derived from them. The build translates the
+  code of a copy you own, on your PC, for your own use. You must own the game and dump it yourself. Do not share
+  the built executable, `generated*/` or anything in `gamedata/`.
+- The project's own source code is under the [MIT license](LICENSE). Third-party code keeps its own licenses;
+  see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (note that liba52 is GPL-2.0-or-later, which covers any
+  executable built with it).

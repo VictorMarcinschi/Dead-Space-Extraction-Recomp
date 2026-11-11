@@ -1,0 +1,14 @@
+# rfom-spurecomp image list: SPU code inside the game's executables (addresses and hashes only).
+# Dead Space Extraction (NPEB00347) static list v1, 2026-11-11: no survey. rfom-spurecomp --elf EBOOT.elf --embedded 5BDA80 --embedded 5BE700
+# --write-images: the two embedded SPU ELFs (0x5BDA80: 448 of 472 words reached; 0x5BE700, the SPURS_Mixer task that also runs
+# once per file operation: 5,301 of 8,608 words reached, the rest data or code entered through pointers). 61 functions, 6,886
+# instructions, 1 undecodable word. Every image a run interprets that is not here is a gap: add it with how it was missed.
+# image <elf> <ea> <ls base> <size> <fnv1a32 of the bytes> [note]; seeds = entry points not reached statically
+image EBOOT.elf 005BDB80 00080 00740 E7808922 embedded SPU ELF at 005BDA80
+seeds 00080 000E0 006F8
+image EBOOT.elf 005BE300 00800 00020 3FE8467D embedded SPU ELF at 005BDA80
+image EBOOT.elf 005BE800 03000 08630 018E24F8 embedded SPU ELF at 005BE700
+seeds 03000 03050 03740 03BD0 03C70 03D10 041C8 041E0 041E8 042B0 04308 043A8
+seeds 04478 04480 04498 044A0 044B8 044D0 046D0 046E8 04700 05A54 0725C 074B0
+seeds 07510 076AC 07D18 08130 08150 08160 081D8 09C54 09C5C 09C74
+image EBOOT.elf 005C6E80 0B680 00050 F0AA8B6F embedded SPU ELF at 005BE700

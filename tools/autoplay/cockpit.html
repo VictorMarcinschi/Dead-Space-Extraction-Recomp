@@ -1,0 +1,736 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Autoplay Cockpit</title>
+<style>
+:root {
+  --bg: #0e1116; --panel: #161b22; --panel2: #1c232d; --line: #2a3340; --text: #d7dde5; --dim: #8b96a5;
+  --action: #4ea1ff; --look: #b48cff; --alarm: #ff5d5d; --report: #ffa94d; --state: #4ade80; --spu: #2dd4bf;
+  --pso: #facc15; --log: #9ca3af; --capture: #f472b6; --stats: #6b7280;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.4 "Segoe UI", system-ui, sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 16px; background: var(--panel);
+  border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+header h1 { font-size: 15px; margin: 0 8px 0 0; font-weight: 600; letter-spacing: .02em; }
+select, button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font: inherit; }
+label.chk { color: var(--dim); display: inline-flex; gap: 4px; align-items: center; }
+.pill { padding: 2px 10px; border-radius: 999px; font-weight: 600; font-size: 12px; background: #333; color: #ccc; }
+.pill.live { background: #12391f; color: var(--state); box-shadow: 0 0 0 1px #1f6b38 inset; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.chip { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; white-space: nowrap; }
+.chip b { font-variant-numeric: tabular-nums; }
+main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(320px, 1fr); gap: 14px; padding: 14px 16px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
+.card h2 { margin: 0; padding: 8px 12px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim);
+  border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
+.card h2 .right { margin-left: auto; text-transform: none; letter-spacing: 0; }
+.view { position: relative; background: #000; aspect-ratio: 16 / 9; }
+.view img, .view video { width: 100%; height: 100%; object-fit: contain; display: block; position: absolute; inset: 0; image-rendering: auto; }
+.view:fullscreen { aspect-ratio: auto; }
+.vbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 10px; border-top: 1px solid var(--line); }
+.vbar button { cursor: pointer; padding: 2px 8px; }
+.vbar button.on { border-color: var(--state); color: var(--state); }
+.vbar .seek { flex: 1; min-width: 120px; accent-color: #ff6b8b; }
+.vbar .grp2 { display: inline-flex; gap: 0; }
+.vbar .grp2 button { border-radius: 0; margin-left: -1px; }
+.vbar .grp2 button:first-child { border-radius: 6px 0 0 6px; }
+.vbar .grp2 button:last-child { border-radius: 0 6px 6px 0; }
+.vbar .vstats { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pill.behind { background: #333; color: var(--dim); box-shadow: none; cursor: pointer; }
+.pill.paused { background: #3a2f10; color: var(--pso); box-shadow: 0 0 0 1px #7a6320 inset; }
+.pill.feed { background: #3a1220; color: #ff6b8b; box-shadow: 0 0 0 1px #7a2440 inset; }
+.view .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); }
+#banners { position: absolute; left: 12px; right: 12px; top: 12px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.banner { padding: 8px 12px; border-radius: 8px; font-weight: 600; background: rgba(15, 18, 24, .88); border-left: 4px solid;
+  animation: pop .25s ease-out, fade 5s linear forwards; }
+@keyframes pop { from { transform: translateY(-6px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+.now { padding: 8px 12px; display: flex; gap: 12px; flex-wrap: wrap; border-top: 1px solid var(--line); color: var(--dim); }
+.now b { color: var(--text); }
+.model { padding: 10px 12px; display: grid; gap: 8px; }
+.model img { width: 100%; border-radius: 6px; border: 1px solid var(--line); background: #000; }
+.badges { display: flex; gap: 6px; flex-wrap: wrap; }
+.badge { padding: 1px 8px; border-radius: 999px; background: var(--panel2); border: 1px solid var(--line); font-size: 12px; }
+.badge.bad { border-color: var(--alarm); color: var(--alarm); }
+.badge.ok { border-color: #1f6b38; color: var(--state); }
+.notes { background: var(--panel2); border-radius: 6px; padding: 8px 10px; white-space: pre-wrap; }
+details summary { cursor: pointer; color: var(--dim); }
+pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: 12px/1.45 Consolas, "Cascadia Mono", monospace; }
+.hist { display: flex; gap: 6px; overflow-x: auto; padding: 0 12px 10px; }
+.hist img { width: 96px; border-radius: 4px; border: 2px solid transparent; cursor: pointer; flex: none; }
+.hist img.anom { border-color: var(--alarm); }
+.hist img.sel { outline: 2px solid var(--look); }
+.qcard { grid-column: 1 / -1; }
+.qcard > summary { list-style: none; }
+.qcard > summary::-webkit-details-marker { display: none; }
+.qcard > summary h2::before { content: "▸"; color: var(--dim); }
+.qcard[open] > summary h2::before { content: "▾"; }
+.qwrap { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 1fr); gap: 10px; padding: 10px 12px; }
+.qgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; max-height: 520px; overflow-y: auto; }
+.qgrid figure { margin: 0; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; cursor: pointer; }
+.qgrid figure.anom { border-color: var(--alarm); }
+.qgrid figure.sel { outline: 2px solid var(--look); }
+.qgrid img { width: 100%; aspect-ratio: 16 / 9; display: block; background: #000; }
+.qgrid figcaption { padding: 4px 6px; font-size: 11px; line-height: 1.35; color: var(--dim); }
+.qgrid figcaption b { color: var(--text); }
+.qsel img { width: 100%; border-radius: 6px; border: 1px solid var(--line); background: #000; }
+@media (max-width: 900px) { .qwrap { grid-template-columns: 1fr; } }
+.timeline { height: 420px; overflow-y: auto; font: 12px/1.45 Consolas, "Cascadia Mono", monospace; }
+.cue { display: grid; grid-template-columns: 64px 92px 1fr; gap: 8px; padding: 3px 12px; border-bottom: 1px solid #1d242e; }
+.cue .t { color: var(--dim); }
+.cue .k { font-weight: 700; }
+.filters { display: flex; gap: 10px; flex-wrap: wrap; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+.reports { max-height: 420px; overflow-y: auto; }
+.rep { padding: 7px 12px; border-bottom: 1px solid #1d242e; cursor: pointer; }
+.rep:hover { background: var(--panel2); }
+.rep .kind { color: var(--report); font-weight: 700; margin-right: 6px; }
+.rep .f { color: var(--dim); font-size: 11px; }
+.logs { grid-column: 1 / -1; }
+.control { grid-column: 1 / -1; }
+.ctl { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; padding: 10px 12px; }
+.grp { display: flex; flex-wrap: wrap; gap: 6px; align-content: flex-start; }
+.grp h3 { width: 100%; margin: 0 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); font-weight: 600; }
+.grp.wide { grid-column: span 2; }
+.grp select { max-width: 48%; }
+.grp input { flex: 1; min-width: 200px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }
+.ctl button { cursor: pointer; }
+.ctl button:hover { border-color: var(--action); }
+.ctl button.flash { border-color: var(--state); color: var(--state); }
+.ctl button.danger { border-color: #6b2a2a; color: var(--alarm); }
+@media (max-width: 900px) { .grp.wide { grid-column: auto; } }
+.tabs { display: flex; gap: 6px; }
+.tabs button.on { border-color: var(--action); color: var(--action); }
+.logbox { max-height: 300px; overflow: auto; padding: 8px 12px; }
+dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; width: min(900px, 92vw); max-height: 86vh; padding: 0; }
+dialog .body { padding: 12px 16px; overflow: auto; max-height: 76vh; }
+dialog header { position: static; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; } .chips { margin-left: 0; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Autoplay Cockpit</h1>
+  <select id="run" title="run"></select>
+  <label class="chk"><input type="checkbox" id="follow" checked> follow newest</label>
+  <span class="pill" id="live">—</span>
+  <span class="pill" id="mode">autopilot</span>
+  <div class="chips">
+    <span class="chip">state <b id="m-state">—</b></span>
+    <span class="chip">fps <b id="m-fps">—</b></span>
+    <span class="chip">draws <b id="m-draws">—</b></span>
+    <span class="chip">frame <b id="m-ms">—</b></span>
+    <span class="chip">new SPU <b id="m-spu">0</b></span>
+    <span class="chip">new PSO <b id="m-pso">0</b></span>
+    <span class="chip">alarms <b id="m-alarms">0</b></span>
+    <span class="chip">reports <b id="m-reports">0</b></span>
+    <span class="chip">looks <b id="m-looks">0</b></span>
+  </div>
+</header>
+<main>
+  <section class="card">
+    <h2>Play session <span class="pill" id="feedpill">feed off</span><span class="right" id="shotinfo"></span></h2>
+    <div class="view" id="view"><video id="vid" muted playsinline style="display:none"></video><img id="feed" alt="" style="display:none"><img id="shot" alt=""><div class="empty" id="noshot">waiting for frames…</div><div id="banners"></div></div>
+    <div class="vbar" id="vbar" style="display:none">
+      <button id="v-play" title="pause / play (space when the picture has focus); paused, the stream keeps recording">⏸</button>
+      <span class="pill feed" id="v-live" title="back to live">● LIVE</span>
+      <input type="range" class="seek" id="v-seek" min="0" max="1" step="0.05" value="1" title="the last 2 minutes: drag to rewind">
+      <span class="grp2" id="v-rate" title="frames a second the game sends (above 8 each frame is a GPU readback: refused in --measure runs)"><button data-f="8">8</button><button data-f="15">15</button><button data-f="30">30</button><button data-f="60">60</button></span>
+      <span class="grp2"><button id="v-mode-video" title="H.264 video (ffmpeg)">video</button><button id="v-mode-img" title="single JPEG frames (MJPEG)">images</button></span>
+      <button id="v-snap" title="save the current frame as a PNG">📷</button>
+      <button id="v-full" title="fullscreen (double-click the picture)">⛶</button>
+      <span class="vstats" id="v-stats"></span>
+    </div>
+    <div class="now"><span>quick look <b id="q-state">—</b></span><span id="q-anom"></span><span id="q-rate"></span></div>
+    <div class="now"><span>action <b id="n-action">—</b></span><span>why <b id="n-why">—</b></span>
+      <span>novelty <b id="n-nov">—</b></span><span>stuck <b id="n-stuck">—</b></span><span id="n-items"></span></div>
+  </section>
+  <section class="card">
+    <h2>Vision model <span class="right" id="lookinfo"></span></h2>
+    <div class="model">
+      <img id="lookimg" alt="">
+      <div class="badges" id="lookbadges"></div>
+      <div class="notes" id="looknotes">No look yet.</div>
+      <details><summary>verdict and raw reply</summary><pre id="lookraw"></pre></details>
+    </div>
+    <div class="hist" id="hist"></div>
+  </section>
+  <section class="card control">
+    <h2>Control panel <span class="right" id="ctlack">keys: W A S D move · ← → turn · ↑ ↓ look · Space jump · F fire · G grenade · Q / E big turn · L level aim</span></h2>
+    <div class="ctl">
+      <div class="grp"><h3>Autopilot</h3>
+        <button data-c="manual" data-a="on">⏸ pause autopilot</button><button data-c="manual" data-a="off">▶ resume</button>
+        <button data-c="control" data-a="on" title="the game's window opens (click it for the keyboard and mouse; a controller works at once), the bot pauses">🎮 take control</button><button data-c="control" data-a="off" title="the window hides again (headless) and the bot drives">↩ yield control</button>
+        <button data-c="ask">ask model now</button><button data-c="capture">RSX capture</button><button data-c="stop" class="danger">stop run</button></div>
+      <div class="grp"><h3>Move</h3>
+        <button data-act="forward">forward</button><button data-act="back">back</button><button data-act="strafe_left">strafe ←</button>
+        <button data-act="strafe_right">strafe →</button><button data-act="sprint">sprint</button><button data-act="jump">jump</button><button data-act="crouch">crouch</button></div>
+      <div class="grp"><h3>Turn and aim</h3>
+        <button data-act="turn_left">turn ←</button><button data-act="turn_right">turn →</button><button data-act="turn_left_big">turn ←←</button>
+        <button data-act="turn_right_big">turn →→</button><button data-act="turn_around">turn around</button>
+        <button data-act="look_up">look up</button><button data-act="look_down">look down</button><button data-act="look_level">level aim</button></div>
+      <div class="grp"><h3>Combat</h3>
+        <button data-act="fire">fire</button><button data-act="aim_fire">aim + fire</button><button data-act="move_fire">advance firing</button>
+        <button data-act="grenade">grenade</button><button data-act="melee">melee</button><button data-act="use_reload">use / reload</button><button data-act="switch_weapon">switch weapon</button></div>
+      <div class="grp"><h3>Menu buttons</h3>
+        <button data-c="menu_press" data-a="cross">✕ cross</button><button data-c="menu_press" data-a="circle">○ circle</button>
+        <button data-c="menu_press" data-a="triangle">△</button><button data-c="menu_press" data-a="start">start</button>
+        <button data-c="menu_press" data-a="up">↑</button><button data-c="menu_press" data-a="down">↓</button>
+        <button data-c="menu_press" data-a="left">←</button><button data-c="menu_press" data-a="right">→</button></div>
+      <div class="grp wide"><h3>Instruction for the vision model</h3>
+        <input id="instr" placeholder="e.g. go into the building on the left, follow the road, fight the enemies ahead">
+        <button id="instr-send">send</button><button data-c="clear_instruct">clear</button></div>
+      <div class="grp wide"><h3>Start at a level (ends the live run and starts a new one there)</h3>
+        <select id="lvl"></select><select id="cp"></select>
+        <label class="chk"><input type="checkbox" id="opt-god" checked> god mode</label>
+        <label class="chk"><input type="checkbox" id="opt-visible"> visible window</label>
+        <button id="lvl-go">start run here</button></div>
+      <div class="grp wide"><h3>Load a level through the game's menus (keeps the run)</h3>
+        <input id="level" placeholder="chapter / level name (empty: a different chapter)">
+        <button id="level-go">load level</button></div>
+    </div>
+  </section>
+  <section class="card">
+    <h2>Event cues <span class="right" id="cuecount"></span></h2>
+    <div class="filters" id="filters"></div>
+    <div class="timeline" id="timeline"></div>
+  </section>
+  <section class="card">
+    <h2>Sent to Claude <span class="right"><button id="allreps">all runs</button></span></h2>
+    <div class="reports" id="reports"><div class="rep">No reports yet.</div></div>
+  </section>
+  <details class="card qcard" id="quickcard">
+    <summary><h2>Quick looks <span id="qcount"></span><span class="right">the frames the model sees about once a second (320 x 180) and its answers · click one for the raw reply</span></h2></summary>
+    <div class="qwrap"><div class="qgrid" id="qgrid"></div>
+      <div class="qsel"><img id="qimg" alt=""><pre id="qraw">Click a frame.</pre></div></div>
+  </details>
+  <section class="card logs">
+    <h2>Logs <span class="right tabs"><button data-t="bot" class="on">bot</button><button data-t="game">runtime</button><button data-t="summary">summary</button></span></h2>
+    <div class="logbox"><pre id="logtext"></pre></div>
+  </section>
+</main>
+<dialog id="dlg"><header><h1 id="dlgtitle">Report</h1><button id="dlgclose" style="margin-left:auto">close</button></header><div class="body"><pre id="dlgbody"></pre></div></dialog>
+<script>
+const KINDS = {quick: "--stats", quick_flag: "--alarm", quick_ignored: "--stats", mode: "--pso", command: "--capture", action: "--action", look: "--look", menu: "--look", help: "--report", steer: "--report", look_failed: "--alarm", alarm: "--alarm", report: "--report", state: "--state",
+  spu_new: "--spu", pso_new: "--pso", log: "--log", capture: "--capture", run: "--state", stats: "--stats"};
+const SHOWN = new Set(["video", "quick_flag", "quick_ignored", "mode", "command", "action", "look", "menu", "help", "steer", "look_failed", "alarm", "report", "state", "spu_new", "log", "capture", "run"]);
+const $ = id => document.getElementById(id);
+let quickTimes = [], run = "", off = 0, n = 0, logTab = "bot", allReports = false, looks = [], counts = {alarms: 0, looks: 0}, lastShot = "";
+
+const hhmmss = t => new Date(t * 1000).toLocaleTimeString([], {hour12: false});
+function esc(s) { return String(s ?? "").replace(/[&<>]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"})[c]); }
+
+function filters() {
+  const box = $("filters");
+  for (const k of Object.keys(KINDS)) {
+    if (k === "look_failed") continue;
+    const l = document.createElement("label");
+    l.className = "chk";
+    l.innerHTML = `<input type="checkbox" data-k="${k}" ${SHOWN.has(k) ? "checked" : ""}><span style="color:var(${KINDS[k]})">${k}</span>`;
+    box.appendChild(l);
+  }
+  box.addEventListener("change", e => {
+    const k = e.target.dataset.k;
+    e.target.checked ? SHOWN.add(k) : SHOWN.delete(k);
+    if (k === "look") e.target.checked ? SHOWN.add("look_failed") : SHOWN.delete("look_failed");
+    for (const row of $("timeline").children) row.style.display = SHOWN.has(row.dataset.k) ? "" : "none";
+  });
+}
+
+function describe(c) {
+  switch (c.kind) {
+    case "action": return `${c.action}  (${c.reason}${c.stuck ? ", stuck" : ""}; novelty ${c.novelty}, gain ${c.gain})`;
+    case "look": return `${c.state}${c.anomaly ? `  ANOMALY s${c.severity}: ${c.anomaly_desc}` : ""}  hint ${c.hint}  [${c.why}, ${c._seconds}s]  ${c.notes ?? ""}`;
+    case "look_failed": return `no usable answer (${c.why})`;
+    case "quick": return `${c.state}${c.anomaly ? " ANOMALY s" + c.severity + ": " + c.anomaly_desc : ""} (${c._seconds}s)`;
+    case "quick_flag": return `quick looks agree (${c.votes} of 3): ${c.anomaly_desc} → full-size check`;
+    case "quick_ignored": return `ignored (${c.reason}): ${c.anomaly_desc}`;
+    case "mode": return c.manual ? "AUTOPILOT PAUSED: the operator drives" : "autopilot resumed";
+    case "video": return c.refused ? "video refused: --measure run (its readback would change the frame times measured)" : c.on ? `VIDEO ON: live view at ${c.fps} frames a second` : `video off: live view at ${c.fps} frames a second`;
+    case "control": return c.taken ? "YOU HAVE CONTROL: the game's window is open, the bot is paused" : `control yielded (${c.why}): window hidden, the bot drives`;
+    case "command": return `operator: ${c.cmd}${c.arg ? " " + c.arg : ""}`;
+    case "steer": return `MODEL STEERS: ${c.problem ?? ""} → ${(c.plan || []).join(", ")}  ${c.notes ?? ""}`;
+    case "help": return `HELP after ${c.idle}s idle: ${c.situation ?? ""} → plan ${(c.plan || []).join(", ")}  (${c.why ?? ""})`;
+    case "menu": return `${c.screen ?? ""}${c.highlighted ? " [" + c.highlighted + "]" : ""} → press ${c.press}  (${c.why ?? ""})${c.banned && c.banned.length ? "  not again: " + c.banned.join(", ") : ""}${c._seconds ? " " + c._seconds + "s" : ""}`;
+    case "alarm": return `${c.what}${c.count ? " #" + c.count : ""}${c.ms ? " " + c.ms + " ms" : ""}  ${c.event ? JSON.stringify(c.event) : ""}`;
+    case "report": return `${c.report_kind}: ${c.title}  → ${c.file}`;
+    case "state": return c.state;
+    case "spu_new": return `${c.total} SPU addresses without compiled code (+${c.added}; last ${c.spu} ${c.pc})`;
+    case "pso_new": return `pipeline ${c.key} built in ${c.ms} ms (${c.total})`;
+    case "stats": return `fps ${c.fps}, ${Math.round(c.draws)} draws, median ${c.median_ms} ms, p90 ${c.p90_ms}, max ${c.max_ms}`;
+    case "capture": return `RSX capture #${c.n} requested`;
+    case "run": return `run ${c.state}${c.tag ? " " + c.tag : ""}${c.visible ? " (visible)" : ""}${c.exit != null ? " exit " + c.exit : ""}`;
+    default: return c.msg ?? JSON.stringify(c);
+  }
+}
+
+function banner(text, color) {
+  const b = document.createElement("div");
+  b.className = "banner";
+  b.style.borderColor = `var(${color})`;
+  b.textContent = text;
+  $("banners").prepend(b);
+  setTimeout(() => b.remove(), 5200);
+  while ($("banners").children.length > 4) $("banners").lastChild.remove();
+}
+
+function showLook(c) {
+  $("lookimg").src = `/shot?run=${encodeURIComponent(run)}&f=${encodeURIComponent(c.shot)}`;
+  const sev = c.anomaly ? `<span class="badge bad">anomaly · severity ${c.severity}</span>` : `<span class="badge ok">no anomaly</span>`;
+  $("lookbadges").innerHTML = `<span class="badge">${esc(c.state)}</span>${sev}<span class="badge">hint ${esc(c.hint)}</span>` +
+    `<span class="badge">${esc(c.why)}</span><span class="badge">${(c._size || []).join("×")} · ${c._seconds}s</span>`;
+  $("looknotes").textContent = (c.anomaly ? `⚠ ${c.anomaly_desc}\n\n` : "") + (c.bot_ok === false ? `Bot: ${c.problem || "playing badly"} → ${(c.plan || []).join(", ")}\n\n` : "") +
+    (c.notes || "") + (c.scene ? `\n\nScene: ${c.scene}` : "") + (c.prev ? `\n\nCompared with ${c.prev}` : "");
+  const v = Object.fromEntries(Object.entries(c).filter(([k]) => !["_raw", "t", "kind"].includes(k)));
+  $("lookraw").textContent = JSON.stringify(v, null, 1) + "\n\nraw reply:\n" + (c._raw || "");
+  $("lookinfo").textContent = hhmmss(c.t);
+  for (const im of $("hist").children) im.classList.toggle("sel", im.dataset.i == looks.indexOf(c));
+}
+
+function addLook(c) {
+  looks.push(c);
+  counts.looks++;
+  const im = document.createElement("img");
+  im.src = `/shot?run=${encodeURIComponent(run)}&f=${encodeURIComponent(c.shot)}`;
+  im.dataset.i = looks.length - 1;
+  im.title = `${hhmmss(c.t)} ${c.state}${c.anomaly ? " — " + c.anomaly_desc : ""}`;
+  if (c.anomaly) im.classList.add("anom");
+  im.onclick = () => showLook(c);
+  $("hist").prepend(im);
+  while ($("hist").children.length > 40) $("hist").lastChild.remove();
+  showLook(c);
+}
+
+let feedOn = false, feedGen = 0, feedTimes = [], feedUrl = "";
+// The live view, two ways: H.264 video (/video.mp4: the cockpit encodes the game's feed with ffmpeg, the page
+// plays it through Media Source Extensions, keeps the last 2 minutes to rewind in) or single JPEG frames
+// (/feed.mjpg, the fallback). Either reopens its stream after 3 s without data (dropped connection, cockpit
+// restart, a new frame size), so nothing can stall it for good.
+let vMode = "video", vFails = 0, vFollow = true, vRate = 0, vInfo = {}, vBytes = [];
+try { vMode = localStorage.getItem("cockpit_view") || "video"; } catch (e) {}
+const KEEP_S = 120;
+
+async function videoLoop(gen) {
+  const live = () => gen === feedGen && feedOn && vMode === "video";
+  const v = $("vid");
+  while (live()) {
+    const ctl = new AbortController();
+    let lastData = Date.now(), ok = false;
+    const watch = setInterval(() => { if (Date.now() - lastData > 3000 || !live()) ctl.abort(); }, 500);
+    try {
+      const r = await fetch(`/video.mp4?run=${encodeURIComponent(run)}&t=${Date.now()}`, {signal: ctl.signal});
+      if (!r.ok || !window.MediaSource) throw new Error("no video");
+      const type = `video/mp4; codecs="${r.headers.get("X-Codec") || "avc1.42E01E"}"`;
+      if (!MediaSource.isTypeSupported(type)) throw new Error("unsupported " + type);
+      vInfo.encoder = r.headers.get("X-Encoder") || "";
+      const ms = new MediaSource();
+      const url = URL.createObjectURL(ms);
+      v.src = url;
+      await new Promise(res => ms.addEventListener("sourceopen", res, {once: true}));
+      URL.revokeObjectURL(url);
+      const sb = ms.addSourceBuffer(type);
+      sb.mode = "segments";
+      const pending = [];
+      const pump = () => {
+        if (sb.updating || ms.readyState !== "open") return;
+        const b = v.buffered;
+        if (b.length && b.end(b.length - 1) - b.start(0) > KEEP_S + 10) { sb.remove(0, b.end(b.length - 1) - KEEP_S); return; }
+        if (!pending.length) return;
+        const n = pending.reduce((a, x) => a + x.length, 0), all = new Uint8Array(n);
+        let o = 0;
+        for (const x of pending) { all.set(x, o); o += x.length; }
+        pending.length = 0;
+        sb.appendBuffer(all);
+      };
+      sb.addEventListener("updateend", pump);
+      const rd = r.body.getReader();
+      if (vFollow) v.play().catch(() => {});
+      for (;;) {
+        const {value, done} = await rd.read();
+        if (done) break;
+        lastData = Date.now();
+        if (!ok) { ok = true; vFails = 0; showView("video"); }
+        const t = performance.now();
+        vBytes.push([t, value.length]);
+        while (t - vBytes[0][0] > 2000) vBytes.shift();
+        pending.push(value);
+        pump();
+      }
+    } catch (e) {
+      if (!ok && live() && ++vFails >= 2) { vMode = "images-auto"; $("v-stats").textContent = `video unavailable (${e.message || e}): images`; restartFeed(); }
+    }
+    clearInterval(watch);
+    if (live()) await new Promise(res => setTimeout(res, 500));
+  }
+}
+
+// Follows the live edge (unless paused or rewound), shows the delay, keeps the seek bar on the buffered window.
+setInterval(() => {
+  const v = $("vid");
+  if (!feedOn || $("vbar").style.display === "none" || vMode !== "video") return;
+  const b = v.buffered;
+  if (!b.length) return;
+  const start = b.start(0), end = b.end(b.length - 1);
+  if (vFollow) {
+    if (end - v.currentTime > 0.6 || v.currentTime < start) v.currentTime = Math.max(start, end - 0.1);
+    if (v.paused) v.play().catch(() => {});
+  }
+  const behind = end - v.currentTime;
+  const seek = $("v-seek");
+  seek.min = start.toFixed(2); seek.max = end.toFixed(2);
+  if (document.activeElement !== seek) seek.value = v.currentTime.toFixed(2);
+  $("v-live").textContent = vFollow && behind < 1 ? "● LIVE" : `⏪ ${behind.toFixed(1)} s behind · go live`;
+  $("v-live").className = "pill " + (vFollow && behind < 1 ? "feed" : "behind");
+  $("v-play").textContent = v.paused ? "▶" : "⏸";
+  const q = v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : null;
+  const kbit = vBytes.reduce((a, x) => a + x[1], 0) * 8 / 2 / 1000;
+  $("v-stats").textContent = `${vInfo.encoder === "h264_nvenc" ? "NVENC" : vInfo.encoder || "H.264"} · ${v.videoWidth}x${v.videoHeight}`
+    + ` · ${Math.round(kbit)} kbit/s${q && q.droppedVideoFrames ? ` · ${q.droppedVideoFrames} dropped` : ""} · ${Math.round(KEEP_S / 60)} min kept`;
+  $("feedpill").textContent = `● live ${vRate || 8} fps`;
+}, 250);
+
+async function feedLoop(gen) {
+  const live = () => gen === feedGen && feedOn && vMode !== "video";
+  while (live()) {
+    const ctl = new AbortController();
+    let lastFrame = Date.now();
+    const watch = setInterval(() => { if (Date.now() - lastFrame > 3000 || !live()) ctl.abort(); }, 500);
+    try {
+      const r = await fetch(`/feed.mjpg?run=${encodeURIComponent(run)}&t=${Date.now()}`, {signal: ctl.signal});
+      const rd = r.body.getReader();
+      let buf = new Uint8Array(0);
+      for (;;) {
+        const {value, done} = await rd.read();
+        if (done) break;
+        const nb = new Uint8Array(buf.length + value.length); nb.set(buf); nb.set(value, buf.length); buf = nb;
+        for (;;) {  // (each part: "--frame", Content-Type, Content-Length: n, an empty line, n JPEG bytes, CR LF)
+          const head = new TextDecoder().decode(buf.subarray(0, Math.min(buf.length, 200)));
+          const end = head.indexOf("\r\n\r\n");
+          if (end < 0) break;
+          const m = /Content-Length: (\d+)/.exec(head.slice(0, end));
+          const len = m ? +m[1] : 0, start = end + 4;
+          if (buf.length < start + len + 2) break;
+          if (live()) showFeedFrame(buf.slice(start, start + len));
+          lastFrame = Date.now();
+          buf = buf.slice(start + len + 2);
+        }
+      }
+    } catch (e) {}
+    clearInterval(watch);
+    if (live()) await new Promise(res => setTimeout(res, 500));
+  }
+}
+function showFeedFrame(bytes) {
+  const url = URL.createObjectURL(new Blob([bytes], {type: "image/jpeg"}));
+  $("feed").src = url;
+  if (feedUrl) URL.revokeObjectURL(feedUrl);
+  feedUrl = url;
+  showView("images");
+  const t = performance.now();
+  feedTimes.push(t);
+  while (t - feedTimes[0] > 2000) feedTimes.shift();
+  $("feedpill").textContent = `● live ${Math.round(feedTimes.length / 2)} fps`;
+  if (vMode !== "images-auto") $("v-stats").textContent = "single JPEG frames";
+}
+
+// Which element shows: the video, the image stream or the last screenshot; the control bar while live.
+function showView(which) {
+  $("vid").style.display = which === "video" ? "" : "none";
+  $("feed").style.display = which === "images" ? "" : "none";
+  $("shot").style.display = which === "shot" ? "" : "none";
+  if (which !== "shot") $("noshot").style.display = "none";
+  const isVideo = which === "video";
+  for (const id of ["v-play", "v-live", "v-seek"]) $(id).style.display = isVideo ? "" : "none";
+  $("v-mode-video").className = vMode === "video" ? "on" : "";
+  $("v-mode-img").className = vMode !== "video" ? "on" : "";
+}
+function restartFeed() {
+  const gen = ++feedGen;
+  if (!feedOn) return;
+  $("vbar").style.display = "";
+  if (vMode === "video") videoLoop(gen); else feedLoop(gen);
+}
+function setFeed(on) {
+  if (on === feedOn) return;
+  feedOn = on;
+  if (on) { $("feedpill").textContent = "● live feed"; restartFeed(); }
+  else { feedGen++; $("feed").removeAttribute("src"); $("vid").removeAttribute("src"); $("vid").load(); showView("shot"); feedTimes = []; $("vbar").style.display = "none"; }
+  $("feedpill").className = "pill" + (on ? " feed" : "");
+  if (!on) $("feedpill").textContent = "last screenshot";
+}
+function setVideo(on, fps) {  // (the bot's video cue: the rate the game now sends)
+  vRate = on ? fps || 30 : 0;
+  for (const b of $("v-rate").children) b.className = +b.dataset.f === (vRate || 8) ? "on" : "";
+}
+$("v-rate").onclick = e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  const f = +b.dataset.f;
+  command("video", f === 8 ? "off" : String(f), b);
+  setVideo(f !== 8, f);
+};
+$("v-play").onclick = () => { const v = $("vid"); if (v.paused) { v.play().catch(() => {}); } else { v.pause(); vFollow = false; } };
+$("v-live").onclick = () => { vFollow = true; const v = $("vid"), b = v.buffered; if (b.length) v.currentTime = b.end(b.length - 1) - 0.1; v.play().catch(() => {}); };
+$("v-seek").oninput = e => { vFollow = false; $("vid").currentTime = +e.target.value; };
+$("v-full").onclick = () => document.fullscreenElement ? document.exitFullscreen() : $("view").requestFullscreen().catch(() => {});
+$("view").ondblclick = () => $("v-full").onclick();
+$("v-mode-video").onclick = () => { vMode = "video"; vFails = 0; try { localStorage.setItem("cockpit_view", "video"); } catch (e) {} restartFeed(); showView($("vid").style.display === "" ? "video" : "images"); };
+$("v-mode-img").onclick = () => { vMode = "images"; try { localStorage.setItem("cockpit_view", "images"); } catch (e) {} restartFeed(); };
+$("v-snap").onclick = () => {
+  const src = vMode === "video" ? $("vid") : $("feed");
+  const w = src.videoWidth || src.naturalWidth, h = src.videoHeight || src.naturalHeight;
+  if (!w) return;
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  c.getContext("2d").drawImage(src, 0, 0, w, h);
+  c.toBlob(blob => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${run}_${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }, "image/png");
+};
+
+function setShot(file) {
+  if (file === lastShot) return;
+  lastShot = file;
+  const img = new Image();
+  img.onload = () => { $("shot").src = img.src; $("noshot").style.display = "none"; };
+  img.src = `/shot?run=${encodeURIComponent(run)}&f=${encodeURIComponent(file)}`;
+  $("shotinfo").textContent = file;
+}
+
+// Quick looks: kept for the collapsible section, drawn only while it is open (its images load then).
+let quickLooks = [], quickSel = -1;
+function quickCaption(c) {
+  const parts = [`<b>${esc(c.state)}</b> ${c._seconds ?? ""}s`];
+  if (c.anomaly) parts.push(`<span style="color:var(--alarm)">s${c.severity} ${esc(c.anomaly_desc)}</span>`);
+  const nav = [];
+  if (c.passage && c.passage !== "none") nav.push(`passage ${c.passage}`);
+  if (c.companion && c.companion !== "none") nav.push(`companion ${c.companion}`);
+  if (c.blocked) nav.push(`blocked → ${c.clear_side}`);
+  if (c.enemy && c.enemy !== "none") nav.push(`enemy ${c.enemy}${c.enemy_x != null ? " @" + (+c.enemy_x).toFixed(2) : ""}`);
+  if (nav.length) parts.push(esc(nav.join(" · ")));
+  return `${hhmmss(c.t)} · ${parts.join("<br>")}`;
+}
+function quickSrc(c) { return `/quick?run=${encodeURIComponent(run)}&f=${encodeURIComponent(c.img)}&n=${c.n}`; }
+function showQuick(i) {
+  const c = quickLooks[i]; if (!c) return;
+  quickSel = i;
+  $("qimg").src = quickSrc(c);
+  $("qraw").textContent = `${hhmmss(c.t)}  look #${c.n}  ${c._seconds}s
+
+${c._raw ?? JSON.stringify(c, null, 1)}`;
+  document.querySelectorAll("#qgrid figure").forEach(f => f.classList.toggle("sel", +f.dataset.i === i));
+}
+function renderQuick() {
+  $("qcount").textContent = quickLooks.length ? `(${quickLooks.length})` : "";
+  if (!$("quickcard").open) return;
+  const g = $("qgrid"); g.innerHTML = "";
+  for (let i = quickLooks.length - 1; i >= Math.max(0, quickLooks.length - 30); i--) {
+    const c = quickLooks[i], f = document.createElement("figure");
+    f.dataset.i = i; if (c.anomaly) f.classList.add("anom"); if (i === quickSel) f.classList.add("sel");
+    f.innerHTML = `<img loading="lazy" alt="" src="${quickSrc(c)}"><figcaption>${quickCaption(c)}</figcaption>`;
+    f.onclick = () => showQuick(i);
+    g.appendChild(f);
+  }
+}
+
+$("quickcard").addEventListener("toggle", renderQuick);
+
+function cue(c, fresh) {
+  const k = c.kind;
+  if (k === "shot") { setShot(c.file); return; }
+  if (k === "quick") {
+    if (c.img) { quickLooks.push(c); if (quickLooks.length > 60) { quickLooks.shift(); quickSel--; } renderQuick(); }
+    quickTimes.push(c.t); while (quickTimes.length > 10) quickTimes.shift();
+    $("q-state").textContent = c.state;
+    $("q-anom").innerHTML = c.anomaly ? `<span class="badge bad">s${c.severity} ${esc(c.anomaly_desc)}</span>` : `<span class="badge ok">nothing broken</span>`;
+    const span = quickTimes.length > 1 ? (quickTimes[quickTimes.length - 1] - quickTimes[0]) / (quickTimes.length - 1) : 0;
+    $("q-rate").textContent = `${c._seconds}s per look${span ? ` · one every ${span.toFixed(2)}s` : ""}`;
+    return;
+  }
+  if (k === "quick_flag" && fresh) banner(`QUICK LOOKS: ${c.anomaly_desc} → full-size check`, "--alarm");
+  if (k === "control" && fresh) banner(c.taken ? "YOU HAVE CONTROL — the game's window is open (click it for keyboard and mouse); press yield control when done" : "CONTROL YIELDED — headless again, the bot drives", "--pso");
+  if (k === "video") setVideo(!!c.on, c.fps);
+  if (k === "mode") {
+    $("mode").textContent = c.manual ? "PAUSED · operator" : "autopilot";
+    $("mode").className = "pill" + (c.manual ? " paused" : "");
+    if (fresh) banner(c.manual ? "AUTOPILOT PAUSED — the bot only does what you send" : "AUTOPILOT RESUMED", "--pso");
+  }
+  if (k === "stats") {
+    $("m-fps").textContent = c.fps; $("m-draws").textContent = Math.round(c.draws); $("m-ms").textContent = c.median_ms + " ms";
+  }
+  if (k === "state") $("m-state").textContent = c.state;
+  if (k === "spu_new") $("m-spu").textContent = c.total;
+  if (k === "pso_new") $("m-pso").textContent = c.total;
+  if (k === "action") {
+    $("n-action").textContent = c.action; $("n-why").textContent = c.reason; $("n-nov").textContent = c.novelty;
+    $("n-stuck").textContent = c.stuck ? "yes" : "no"; $("n-items").textContent = c.items;
+  }
+  if (k === "alarm") { counts.alarms++; if (fresh) banner(`ALARM ${c.what}${c.ms ? " " + c.ms + " ms" : ""}${c.count ? " #" + c.count : ""}`, "--alarm"); }
+  if (k === "report") { if (fresh) banner(`REPORT → Claude: ${c.title}`, "--report"); loadReports(); }
+  if (k === "look") { addLook(c); if (fresh && c.anomaly) banner(`MODEL: ${c.anomaly_desc} (severity ${c.severity})`, "--look"); }
+  if (k === "steer" && fresh) banner(`MODEL → BOT: ${c.problem || "change course"} → ${(c.plan || []).join(", ")}`, "--report");
+  if (k === "help") {
+    addLook(Object.assign({}, c, {state: "help: " + (c.situation || ""), hint: "plan " + (c.plan || []).join(", "), notes: c.why, anomaly: false, why: `${c.idle}s without progress`}));
+    if (fresh) banner(`BOT → MODEL: no progress for ${c.idle}s; plan ${(c.plan || []).join(", ")}`, "--report");
+  }
+  if (k === "menu" && c.shot) {
+    addLook(Object.assign({}, c, {state: "menu: " + (c.screen || ""), hint: "press " + c.press, notes: c.why, anomaly: false}));
+    if (fresh && c.press !== "none") banner(`MODEL (menu): press ${c.press} — ${c.why || ""}`, "--look");
+  }
+  if (k === "capture" && fresh) banner(`RSX capture #${c.n}`, "--capture");
+  if (k === "state" && fresh) banner(`state: ${c.state}`, "--state");
+  $("m-alarms").textContent = counts.alarms; $("m-looks").textContent = counts.looks;
+  const row = document.createElement("div");
+  row.className = "cue"; row.dataset.k = k;
+  row.style.display = SHOWN.has(k) ? "" : "none";
+  row.innerHTML = `<span class="t">${hhmmss(c.t)}</span><span class="k" style="color:var(${KINDS[k] || "--log"})">${k}</span><span>${esc(describe(c))}</span>`;
+  const tl = $("timeline");
+  tl.prepend(row);
+  n++;
+  while (tl.children.length > 800) tl.lastChild.remove();
+  $("cuecount").textContent = `${n} cues`;
+}
+
+async function poll() {
+  if (!run) return;
+  try {
+    const r = await (await fetch(`/api/feed?run=${encodeURIComponent(run)}&off=${off}`)).json();
+    const fresh = off > 0;
+    off = r.off;
+    for (const c of r.cues) cue(c, fresh);
+    $("live").textContent = r.live ? "LIVE" : "ENDED";
+    $("live").className = "pill" + (r.live ? " live" : "");
+    setFeed(r.live && r.feed);
+  } catch (e) { $("live").textContent = "offline"; }
+}
+
+async function loadRuns() {
+  try {
+    const r = await (await fetch("/api/runs")).json();
+    const sel = $("run"), cur = sel.value;
+    sel.innerHTML = r.runs.map(x => `<option value="${esc(x.tag)}">${esc(x.tag)}${x.live ? " ● live" : ""}${x.visible ? " (visible)" : ""}</option>`).join("");
+    const want = new URLSearchParams(location.search).get("run") || r.default;
+    let pick = cur || want || (r.runs.find(x => x.live) || r.runs[0] || {}).tag;
+    if ($("follow").checked && !want && r.runs.length && r.runs[0].live) pick = r.runs[0].tag;
+    if (pick) { sel.value = pick; if (pick !== run) switchRun(pick); }
+  } catch (e) {}
+}
+
+function switchRun(tag) {
+  quickLooks = []; quickSel = -1; renderQuick(); $("qimg").removeAttribute("src"); $("qraw").textContent = "Click a frame.";
+  run = tag; off = 0; n = 0; looks = []; counts = {alarms: 0, looks: 0}; lastShot = ""; feedOn = null; setFeed(false); setVideo(false);
+  $("timeline").innerHTML = ""; $("hist").innerHTML = ""; $("shot").removeAttribute("src"); $("noshot").style.display = "";
+  $("looknotes").textContent = "No look yet."; $("lookbadges").innerHTML = ""; $("lookraw").textContent = ""; $("lookimg").removeAttribute("src");
+  for (const id of ["m-state", "m-fps", "m-draws", "m-ms"]) $(id).textContent = "—";
+  $("mode").textContent = "autopilot"; $("mode").className = "pill";
+  for (const id of ["m-spu", "m-pso", "m-alarms", "m-reports", "m-looks"]) $(id).textContent = "0";
+  poll(); loadReports(); loadLogs();
+}
+
+async function loadReports() {
+  try {
+    const r = await (await fetch(`/api/reports${allReports ? "" : "?run=" + encodeURIComponent(run)}`)).json();
+    const list = r.reports.slice().reverse();
+    if (!allReports) $("m-reports").textContent = list.length;
+    $("reports").innerHTML = list.length ? list.map(x => `<div class="rep" data-f="${esc(x.file)}"><span class="kind">${esc(x.kind)}</span>${esc(x.title)}` +
+      `<div class="f">${esc(x.file)} · ${esc(x.status || "new")}</div></div>`).join("") : `<div class="rep">No reports yet.</div>`;
+  } catch (e) {}
+}
+
+async function loadLogs() {
+  if (!run) return;
+  try {
+    const r = await (await fetch(`/api/log?run=${encodeURIComponent(run)}`)).json();
+    $("logtext").textContent = r[logTab] || "(empty)";
+  } catch (e) {}
+}
+
+$("reports").addEventListener("click", async e => {
+  const el = e.target.closest(".rep");
+  if (!el || !el.dataset.f) return;
+  $("dlgtitle").textContent = el.dataset.f;
+  $("dlgbody").textContent = await (await fetch(`/api/report?file=${encodeURIComponent(el.dataset.f)}`)).text();
+  $("dlg").showModal();
+});
+$("dlgclose").onclick = () => $("dlg").close();
+$("allreps").onclick = () => { allReports = !allReports; $("allreps").textContent = allReports ? "this run" : "all runs"; loadReports(); };
+$("run").onchange = () => { $("follow").checked = false; switchRun($("run").value); };
+document.querySelector(".tabs").addEventListener("click", e => {
+  if (!e.target.dataset.t) return;
+  logTab = e.target.dataset.t;
+  for (const b of document.querySelectorAll(".tabs button")) b.classList.toggle("on", b === e.target);
+  loadLogs();
+});
+
+async function command(cmd, arg = "", btn = null) {
+  if (!run) return;
+  if (cmd === "stop" && !confirm("Stop this run? The bot stops the game it started.")) return;
+  try {
+    const r = await fetch(`/api/command?run=${encodeURIComponent(run)}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({cmd, arg})});
+    $("ctlack").textContent = r.ok ? `sent: ${cmd}${arg ? " " + arg : ""}` : `refused: ${cmd}`;
+    if (btn) { btn.classList.add("flash"); setTimeout(() => btn.classList.remove("flash"), 600); }
+  } catch (e) { $("ctlack").textContent = "cockpit offline"; }
+}
+document.querySelector(".ctl").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.act) command("act", b.dataset.act, b);
+  else if (b.dataset.c) command(b.dataset.c, b.dataset.a || "", b);
+});
+$("instr-send").onclick = () => { if ($("instr").value.trim()) command("instruct", $("instr").value.trim(), $("instr-send")); };
+$("level-go").onclick = () => command("load_level", $("level").value.trim(), $("level-go"));
+let LEVELS = [];
+const pretty = s => s.replace(/_/g, " ");
+async function loadLevels() {
+  try {
+    const r = await (await fetch("/api/levels")).json();
+    LEVELS = r.levels;
+    $("lvl").innerHTML = `<option value="">the save's checkpoint (Continue)</option>` +
+      LEVELS.map(l => `<option value="${esc(l.level)}">${l.chapter != null ? "ch. " + l.chapter + " · " : ""}${esc(pretty(l.level))}</option>`).join("");
+    fillCheckpoints();
+  } catch (e) {}
+}
+function fillCheckpoints() {
+  const l = LEVELS.find(x => x.level === $("lvl").value);
+  $("cp").innerHTML = `<option value="">level start</option>` + (l ? l.checkpoints.map(c =>
+    `<option value="${esc(c.name)}">${esc(c.name)}${c.chapter ? " (ch. " + c.chapter + ")" : ""}</option>`).join("") : "");
+  $("cp").disabled = !l;
+}
+$("lvl").onchange = fillCheckpoints;
+$("lvl-go").onclick = async () => {
+  const level = $("lvl").value, cp = $("cp").value;
+  const where = level ? `${pretty(level)}${cp ? " / " + cp : ""}` : "the save's checkpoint";
+  const live = $("live").textContent === "LIVE";
+  if (!confirm(live ? `End the live run and start a new one at ${where}?` : `Start a new run at ${where}?`)) return;
+  if (live) { command("restart_level", `${level}|${cp}`, $("lvl-go")); $("follow").checked = true; return; }
+  const r = await fetch("/api/start", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({level, checkpoint: cp, god: $("opt-god").checked, visible: $("opt-visible").checked, minutes: 30})});
+  $("ctlack").textContent = r.ok ? `starting a run at ${where}` : `not started: ${await r.text()}`;
+  $("follow").checked = true;
+};
+loadLevels();
+const KEYS = {w: "forward", s: "back", a: "strafe_left", d: "strafe_right", ArrowLeft: "turn_left", ArrowRight: "turn_right",
+  ArrowUp: "look_up", ArrowDown: "look_down", " ": "jump", f: "fire", g: "grenade", q: "turn_left_big", e: "turn_right_big", l: "look_level"};
+document.addEventListener("keydown", e => {
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName) || e.ctrlKey || e.altKey || e.metaKey) return;
+  const act = KEYS[e.key] || KEYS[e.key.toLowerCase()];
+  if (!act) return;
+  e.preventDefault();
+  command("act", act);
+});
+
+filters();
+loadRuns();
+setInterval(poll, 1000);
+setInterval(loadRuns, 5000);
+setInterval(loadLogs, 3000);
+setInterval(loadReports, 10000);
+</script>
+</body>
+</html>

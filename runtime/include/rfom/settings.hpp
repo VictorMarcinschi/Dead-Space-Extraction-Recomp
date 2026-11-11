@@ -1,0 +1,22 @@
+#pragma once
+// User settings (R3, 2026-11-03; FoM's settings module, owner request: a settings window outside the
+// game): `<user data>/settings.ini` holds the user-facing RFOM_* switches (keys without the prefix,
+// `KEY=value`, `#` comments). At startup every key that is not already in the environment is put
+// there, so the rest of the runtime keeps reading std::getenv; an explicit environment variable (a
+// test script, another session's run) wins. F10 in the game window opens the settings overlay (since
+// 2026-11-04 a game-style panel drawn with Direct2D in a layered window over the dimmed game window,
+// owned by it, on the window thread; the game keeps running) that shows the effective values in four
+// sections, saves the file and updates the environment, and has Exit to desktop. Keyboard, mouse
+// and the controller drive it (the game gets neither meanwhile). Most switches are read once at
+// startup, so changes apply at the next start (the overlay says so).
+#include <string>
+
+namespace rfom::settings {
+void load(const std::string& user_root);
+void show_dialog(void* owner_hwnd);  // HWND; returns when the window is closed
+bool dialog_open();                  // keyboard / mouse / controller input and the cursor are the window's meanwhile
+std::string file_path();
+// rfom --settings-preview <dir> [--settings-preview-bg <png>]: the overlay in several states as
+// settings_*.png over the picture (or grey), without opening a window (checks of its look)
+void render_preview(const std::string& out_dir, const std::string& background);
+}  // namespace rfom::settings

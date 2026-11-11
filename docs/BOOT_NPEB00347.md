@@ -1,0 +1,97 @@
+# Boot log: Dead Space Extraction (NPEB00347)
+
+Findings in the order they came up: what was seen, the cause, the fix, how it was checked. Runs are
+`tools\boot_headless.ps1 -Tag dse_bootNN` (logs in `userdata\dse_bootNN.err.log`).
+
+## 2026-11-11: first recompile and first boots (dse_boot01 .. 04)
+
+**Recompile.** First `rfom-recomp` run: 24,887 functions, 1 unresolved bctr, 0 unsupported, and nine "TOCs" that
+were data tables. Two recompiler fixes (commit f70c869, details in `DISCOVERY_NPEB00347.md`): secondary TOCs must
+be file-backed and shared by >= 16 different functions; a switch bound may test a zero-extended copy of the
+index. Result: **24,580 functions, 292 jump tables, 0 unresolved, 0 unsupported**. `rfom.exe` builds from 17
+generated files.
+
+**HDD game.** PARAM.SFO CATEGORY is `HG`: the game expects to run from `/dev_hdd0/game/NPEB00347`. Runtime
+(commit 17baf91): the game folder is mounted there read-only (mounts may have several path components; a path
+missing in it falls through to the writable `/dev_hdd0` in userdata), argv[0] is
+`/dev_hdd0/game/NPEB00347/USRDIR/EBOOT.BIN`, `cellGameBootCheck` answers type 2 (HDD) with the directory name.
+Checked in dse_boot01: "cellGameBootCheck: HDD game boot", `cellGameContentPermit: /dev_hdd0/game/NPEB00347`,
+every data file opens through that path.
+
+**dse_boot01** (30 s): CRT, TLS (image 0 / 0x128 bytes), three `sys_memory_allocate` (1 + 23 + 143 MB),
+`sys_spu_initialize(6, 1)`, `_cellGcmInitBody` (IO 2 MB + three `cellGcmMapMainMemory`), 1280x720, SPURS with 5
+SPUs, libmixer's three threads, audio port (8 channels), `EV_PS3.TXT`, `VALID.EDAT`, `FILELIST.BIN` / `.000`.
+The loader starts **one SPURS taskset + one task per file operation** (ELF 0x005BE700, entry 0x3050, the
+`SPURS_Mixer`-named program; each exits with code 0 and the taskset is joined): about 13 before the stop. Works
+on the interpreter (11-55 k instructions per SPU so far).
+Stop: `[fatal] rsx: unknown DMA context 00000000`.
+- Cause (dse_boot02, the message now names its user): an **NV308A image-from-CPU upload whose NV3062
+  destination context was never written** (offset 0x01DC9430). PSGL relies on the DMA objects the console binds
+  for a context before the game's first command; engines that program the RSX directly set every one they use.
+- Fix: `rsx::Core::reset` sets those defaults (NV4097 DMA A / B, colour A-D, zeta, vertex A / B; NV0039 in = main,
+  out = local; NV3062 source / destination = local; NV3089 source = local). The report and semaphore contexts are
+  left as they were (a report written through an unset context still stops loudly).
+
+**dse_boot03** (40 s) with these imports added: `_cellGcmSetFlipCommandWithWaitLabel` (NID 0xD8F88E1A: semaphore
+offset = index * 0x10, acquire = value, then the flip), `cellGcmGetFlipStatus` / `cellGcmResetFlipStatus`
+(0 done / 1 waiting, cleared at a flip), `cellGcmGetLastFlipTime`, `cellPadPeriphGetInfo` (CellPadInfo2 +
+pclass type / profile, 180 bytes), `sceNpDrmIsAvailable` (as `...2`).
+- **The game flips**: flip 494 after ~25 s, then a steady 59.9 flips/s, 3 draws per frame, frame median 16.7 ms
+  (dse_boot04). It loads `COMMON.MNI` / `COMMON.MNM`, `FILE_COM.BIN`, `FILE_USA.BIN` and their `.000` packs.
+- It then loads the PAMF module and creates its **cellSail** player: 12 unimplemented cellSail calls in a row
+  (0x346EBBA3, 0x17932B26, 0x3D0D3B72, 0x1139A206, 0x1C983864, 0x2E3CCB5E, 0x18BCD21B, 0x4CC54F8E, 0xBDF21B0F,
+  0x3A2D806C, 0x9553AF65, then 0x7EB8D6B5 from 0x004788D4) and waits. Screenshots of flips 120 and 400
+  (`gamedata\shots\boot04_*.png`) are **black**: the logo movie `VG.PAM` never starts or ends.
+- Also unimplemented on the way: `cellMsgDialogClose` (from 0x00475AD4).
+
+**VALID.EDAT.** `sub_002B8AC0` (called from `sub_000D4178`; decompile in `gamedata\decomp\edat_check.c`): sets a
+byte at object + 2 to 1, calls `sceNpDrmIsAvailable(klicensee, "<usrdir>/VALID.EDAT")`, opens the file
+(`cellFsOpen` with an 8-byte argument), fstats and reads it, builds a string with a format and three strings of
+its own and compares it with the file's text; on equality the byte becomes 0. So byte = 1 means "not validated".
+The runtime has no keys: the file reads as encrypted bytes, the compare fails, the byte stays 1, and **the boot
+goes on anyway** (what the byte gates is open: a trial / unlock flag is likely). `cell_fs.cpp` serves a decrypted
+copy when the user puts one next to the file (`VALID.EDAT.dec`, `VALID.unedat` or `VALID.EDAT.unedat`) and warns
+once otherwise. **To do:** find the readers of that byte in Ghidra; a user-decrypted copy is the fallback if it
+gates content.
+
+**Next, in log order:** cellSail (first a player that opens the stream and reports it finished, so the logo
+movie is skipped and the front end can come up; then real playback: PAMF demux, H.264 through the existing
+Media Foundation path, ATRAC3plus or LPCM audio), `cellMsgDialogClose` and the other dialog calls, cellResc if
+the front end flips through it, save data, then the SPU image list for the two embedded programs.
+
+## 2026-11-11 (later): cellSail as empty sessions; title screen, main menu, chapter briefing (dse_boot05 .. 08)
+
+**The game's movie player** (decompiles in `gamedata\decomp\sail*.c`): object with the CellSailPlayer at +0x28, sound
+adapter +0x428, graphics adapter +0x528, the player's state at +0x754, the game's own state at +0x760
+(1 create descriptor + open, 2 opening, 3 start, 4 starting, 5 playing, 7 finished, 8 stop, 9 stopping, 10 done /
+error). `sub_00478C10` starts a movie, `sub_00477C10` is the per-frame update (returns "still playing" while the
+state is not 9 / 10), `sub_00477B40` the state step. The first event handler (`sub_004787C8`) completes the boot
+future and replaces itself with `sub_00476C6C`, which only forwards each event to an event port
+(`sys_event_port_send`, 4 tries 5 ms apart); `sub_00477440` reads one event per update and switches on the event's
+major: 1 error -> 10; 2 call completed (minor 2 open stream: 2 -> 3; minor 10 start: 4 -> 5; minor 3: PTS reset);
+3 state changed (stores it; in 7 -> 8); 4 stream opened; 5 stream closed (DestroyDescriptor); 8 session finished
+-> 7. Its descriptor setup (`sub_004775D8`) has PAMF, MP4 and AVI branches; PAMF uses `cellPamfReader*`.
+
+**`runtime/src/cell_sail.cpp`** (new): a player without decoders. Boot, OpenStream, Start and Stop send the real
+player's events in order (on the calling thread), a started stream finishes at once, the adapters never have a
+frame, futures are `{set, result}` in the guest's structure. 38 cellSail imports + 2 cellPamf. Argument order of
+`cellSailPlayerInitialize` taken from the game's call (r4 = 6, r5 allocator, r6 handler, r7 argument).
+`RFOM_SAIL_LOG=1` logs events. Checked in dse_boot05: boot, CLOSED, `VG.PAM` descriptor, open, start, finished,
+stop, all handled; the logo movie is skipped (**real playback is still to do**).
+
+**Result (dse_boot05):** the **title screen renders** (planet, asteroids, "Press START button", the copyright
+line) at 59.9 flips/s, ~189 draws per frame, 0 skipped draws (`gamedata\shots\boot05_*.png`).
+**dse_boot06** (`RFOM_PAD_SCRIPT=30:start,40:cross,50:cross`): Main Menu (Story Mode, Challenge Mode, Options,
+Credits, BACK; the selected entry is white) and then the **Chapter 1 briefing "Worlds Apart"** with BACK /
+CONTINUE. No save-data call was made on the way.
+
+**Open: the chapter briefing takes no input** (dse_boot07 / 08: d-pad right / down / left, left stick down /
+right, cross after each; neither BACK nor CONTINUE ever becomes white). Candidates, to check in this order:
+1. the screen's own input: on a pointer game the two buttons may want the on-screen cursor (the right stick or the
+   SIXAXIS / Move pointer) or another button (e.g. cross only after a selection made with the cursor); find the
+   screen's update in Ghidra from the pad read;
+2. the "not validated" byte of the `VALID.EDAT` check (object + 2, `sub_002B8AC0`): find its readers;
+3. something the screen waits for (`cellMsgDialogClose` is called once at boot, no dialog is ever opened; the
+   Rating field is empty).
+Also to check against console footage: the title screen may lack its logo, and the menus have no frames or
+panels (0 draws are skipped, so a missing element would be a blend / texture problem, not a skipped draw).

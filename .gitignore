@@ -1,0 +1,61 @@
+# Build output
+build/
+out/
+.vs/
+*.user
+build_*.log
+
+# Generated from the user's own game files - NEVER commit or share
+generated/
+generated_game/
+generated_spu/
+generated_spu_*/
+rfom_ring.txt
+
+# Game data - NEVER commit or share anything from the disc
+gamedata/
+# Emulated console storage (saves, caches) written by the game at runtime
+userdata/
+userdata_*/
+*.elf
+*.self
+*.SELF
+*.BIN
+*.bin
+*.psarc
+*.PSARC
+*.dat
+*.DAT
+*.pup
+*.PUP
+*.swf
+*.gfx
+*.iso
+*.ISO
+# Disc keys / IRD files - NEVER commit or share
+*.dkey
+*.DKEY
+*.key
+*.ird
+*.IRD
+*.sfo
+*.SFO
+*.sprx
+*.prx
+
+# Python
+__pycache__/
+
+# Other disc formats
+*.wad
+*.WAD
+*.bik
+*.clump_ps3
+*.anim_ps3
+*.sho
+
+# The cockpit's ffmpeg (tools/autoplay/get_ffmpeg.ps1 fetches it; 165 MB, GPL)
+tools/autoplay/bin/
+# Install package (tools/installer/make_package.ps1) and the setup's launcher
+package/
+/play.cmd
