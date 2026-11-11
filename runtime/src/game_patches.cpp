@@ -59,7 +59,7 @@ void dse_edat_compare_hook(PPUContext& ctx, u8* base) {
 // frame (or takes the Move's position), sub_004C7FB4 turns them into pixels. The hook at sub_004C7FB4's entry
 // (r3 = the cursor object, its record at +0x180) can set x / y:
 // - RFOM_PAD_SCRIPT / RFOM_PAD_LIVE "a-b:point=x/y" holds the pointer at that display pixel (test scripts);
-// - RFOM_DSE_MOUSE_POINTER=1 puts the pointer under the mouse while the game window has the focus (opt-in);
+// - the mouse moves player 1.s pointer (relative counts from the key layer; RFOM_DSE_MOUSE_POINTER=0 off);
 // - RFOM_DSE_POINTER_LOG=1 logs the position whenever it has moved, at most four times a second.
 // Without either it changes nothing. (The place for direct mouse aim later.)
 constexpr u32 kDsePointerHook = 0x004C7FB4;
@@ -77,23 +77,27 @@ void dse_pointer_hook(PPUContext& ctx, u8* base) {
     if (!rec || !mem::is_committed(rec + 0x54)) return;
     s32 px, py;
     bool have = pad_script_point(px, py);
-#ifdef _WIN32
-    // RFOM_DSE_MOUSE_POINTER=1 (opt-in, 2026-11-11): while the game window has the focus and the mouse is over
-    // its picture, the pointer is where the mouse is (the window's client area maps to the 1280x720 display).
-    static const bool mouse_on = [] { const char* e = std::getenv("RFOM_DSE_MOUSE_POINTER"); return e && e[0] == '1'; }();
-    if (!have && mouse_on) {
-        static HWND wnd = nullptr;
-        if (!wnd || !IsWindow(wnd)) wnd = FindWindowW(L"rfom", nullptr);
-        POINT p;
-        RECT rc;
-        if (wnd && GetForegroundWindow() == wnd && GetCursorPos(&p) && ScreenToClient(wnd, &p) && GetClientRect(wnd, &rc) && rc.right > 0 &&
-            rc.bottom > 0 && p.x >= 0 && p.y >= 0 && p.x < rc.right && p.y < rc.bottom) {
-            px = s32(p.x * 1280 / rc.right);
-            py = s32(p.y * 720 / rc.bottom);
-            have = true;
+    // The mouse (2026-11-11, after the first visible run): the counts the key layer gathered since the last
+    // frame (cell_pad.cpp pad_pointer_delta; the mouse is captured while the window has the focus, F1 frees it)
+    // are added to player 1's pointer, one count = one display pixel times RFOM_DSE_MOUSE_SENS (default 1).
+    // Added, not set: the game's own stick movement of the same frame stays, so a controller and the mouse
+    // both move the pointer. RFOM_DSE_MOUSE_POINTER=0: off. (The first version set the position from the
+    // cursor every frame, which froze the pointer under a captured cursor and overrode the controller.)
+    static const bool mouse_on = [] { const char* e = std::getenv("RFOM_DSE_MOUSE_POINTER"); return !(e && e[0] == '0'); }();
+    static const float mouse_sens = [] { const char* e = std::getenv("RFOM_DSE_MOUSE_SENS"); const float v = e ? std::strtof(e, nullptr) : 1.0f; return v > 0.0f ? v : 1.0f; }();
+    if (!have && mouse_on && rec == 0x00928A80u) {
+        int dx, dy;
+        if (pad_pointer_delta(dx, dy)) {
+            u32 bx = ld32(base, rec + 0x40), by = ld32(base, rec + 0x44);
+            float x, y;
+            std::memcpy(&x, &bx, 4); std::memcpy(&y, &by, 4);
+            x = std::clamp(x + float(dx) * mouse_sens / 1280.0f, 0.0f, 1.0f);
+            y = std::clamp(y + float(dy) * mouse_sens / 720.0f, 0.0f, 1.0f);
+            std::memcpy(&bx, &x, 4); std::memcpy(&by, &y, 4);
+            st32(base, rec + 0x40, bx);
+            st32(base, rec + 0x44, by);
         }
     }
-#endif
     if (have) {
         const float x = std::clamp(float(px) / 1280.0f, 0.0f, 1.0f), y = std::clamp(float(py) / 720.0f, 0.0f, 1.0f);
         u32 bx, by;

@@ -188,5 +188,7 @@ bool fs_hdd_game();          // PARAM.SFO CATEGORY "HG": installed in /dev_hdd0/
 std::string fs_boot_path();  // argv[0] of the booted program
 // RFOM_PAD_SCRIPT / RFOM_PAD_LIVE "a-b:point=x/y": the pointer target (display pixels) held right now.
 bool pad_script_point(s32& x, s32& y);
+// Mouse counts since the last call, for a title whose mouse moves an on-screen pointer (cell_pad.cpp).
+bool pad_pointer_delta(int& dx, int& dy);
 
 } // namespace rfom::hle

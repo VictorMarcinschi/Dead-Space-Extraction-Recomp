@@ -225,3 +225,43 @@ gameplay with the aiming reticle, a companion and the dig site; 30.0 flips/s, 1,
 - Nothing has been played by a person yet: input is a controller's left stick moving the pointer (fast), or
   the script's `point=`. Direct mouse aim belongs in `dse_pointer_hook`.
 - Not compared with console footage; not shown to anyone in a window yet.
+
+## 2026-11-12: first visible run, and the input layer for a pointer game (dse_visible01, dse_boot26 .. 29)
+
+**First visible run (dse_visible01, ~10 minutes, window with sound).** Reported from it: picture and sound are
+right; there are performance drops, sometimes with sound noise (handed to a separate performance pass,
+`docs/PERFORMANCE_NPEB00347.md`); **the controller did nothing**, sticks included.
+- The controller was read (an Xbox pad on port 0; its stick and button edges are in the run's pad log), but the
+  first mouse option set the pointer from the cursor position every frame. The engine's shared key layer
+  captures the cursor at the window centre for mouse look, so the pointer was pinned there and
+  every stick movement was overwritten in the same frame.
+- The same layer had no "gameplay" keys for this game, treated every screen as the front end
+  (Enter sent START with cross: it paused in the level) and turned mouse movement into right-stick input.
+
+**The game's controls** (its own Pause > How To Play pages, read in headless runs dse_boot27 / 28; three pages:
+motion controller, motion + navigation controller, wireless controller). Wireless controller: **R1 fire, R2
+alt-fire mode, L1 or square reload (again in the shaded zone: instant reload), d-pad change weapon, L2 melee,
+cross Kinesis (again: drop; R1: shoot away), circle held: faster reticule**, START pause. The left stick moves
+the reticule. (START does not open the pause menu during the opening video log; it does afterwards.)
+
+**New input layer for this title** (`cell_pad.cpp`, selected by TITLE_ID NPEB00347; the shared table and
+mouse look are unchanged):
+- **Mouse = pointer.** The captured mouse's counts go to `pad_pointer_delta`; `dse_pointer_hook` adds them to
+  player 1's pointer record (0x00928A80 only), one count = one display pixel x `RFOM_DSE_MOUSE_SENS`. Added
+  after the game's own stick integration of the frame, so **controller and mouse both move it**.
+  `RFOM_DSE_MOUSE_POINTER=0` turns the mouse part off; F1 frees the cursor as before.
+- **Keys** (`userdata\keybindings.txt`, rewritten with these defaults; the old file was the previous layout's):
+  left button fire (R1; before a level is loaded: confirm), right button alt-fire (R2), R reload (L1),
+  middle button / V / F melee (L2), E Kinesis (cross), Q triangle (a guess for Stasis), Shift faster reticule
+  (circle), arrows / WASD / wheel d-pad, Esc pause (START; before a level: back), Enter / Space confirm (cross;
+  START too before a level, for the title screen), Backspace back, Tab SELECT.
+- "A level is loaded" = the game has opened a `DATA_DSE/M<nn>.MNC` (`cell_fs.cpp` note_level). **Known gap:**
+  in the pause menu inside a level the left button is fire, so entries are confirmed with Enter or Space.
+- `RFOM_MOUSE_SCRIPT=a-b:dx:dy` (counts per pad poll) drives the pointer in pointer titles, for headless tests.
+
+**Checked headless (dse_boot29), keyboard and mouse only:** Enter on the title and main menu, scripted mouse
+moves landing within a few pixels of their targets (579, 209 for the profile card; 760, 666 for CONTINUE; 460,
+126 for Story Mode), left click confirming each, the level loading; in the level the same keys log as R1
+(left button), START (Esc) and cross alone (Enter). **Not checked: a real controller and a real mouse in a
+window** (to be confirmed in a visible run); the pointer's speed under the stick (about 1,000 pixels per second
+at full deflection) has not been compared with the console.

@@ -245,6 +245,12 @@ bool skipped_movie(const std::string& path) {
 // The level pack the game opened last (…/packed/levels/level<N>/…): N, -1 before the first.
 std::atomic<s32> g_level{-1};
 void note_level(const std::string& path) {
+    // Dead Space Extraction: a level's data file DATA_DSE/M<nn>.MNC (the key layer's "a level is loaded")
+    if (const size_t d = path.rfind("/DATA_DSE/M"); d != std::string::npos && path.size() > 4 && path.compare(path.size() - 4, 4, ".MNC") == 0) {
+        std::lock_guard<std::mutex> lk(g_level_mutex);
+        g_level_pack = path.substr(d + 10);
+        return;
+    }
     size_t p = path.find("/packed/levels/level");
     if (p == std::string::npos) return;
     s32 n = std::atoi(path.c_str() + p + 20);

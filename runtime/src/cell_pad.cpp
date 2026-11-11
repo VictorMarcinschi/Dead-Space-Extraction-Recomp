@@ -725,6 +725,7 @@ struct MouseLook {
     std::chrono::steady_clock::time_point last{};
 };
 MouseLook g_mouse;
+std::atomic<int> g_pointer_dx{0}, g_pointer_dy{0};  // mouse counts not yet given to the pointer hook (pointer titles)
 
 void capture_cursor(bool on) {
     if (on == g_mouse.on) return;
@@ -807,7 +808,37 @@ constexpr KbmAction kKbmActions[] = {
     {"menu_confirm", "menu confirm (cross; START on the title)", PadOut::Cross, PadOut::CrossStart, "Enter"},
     {"menu_back", "menu back (circle)", PadOut::Circle, PadOut::Circle, "Backspace"},
 };
-constexpr size_t kKbmCount = std::size(kKbmActions);
+// Dead Space Extraction (NPEB00347): a pointer game. The mouse moves the game's on-screen pointer
+// (pad_pointer_delta -> the title's pointer hook), not a camera. Controls from the game's own "How To
+// Play > wireless controller" page: R1 fire, R2 alt-fire mode, L1 / square reload, d-pad change weapon,
+// L2 melee, cross Kinesis, circle held = faster reticule, START pause. "Gameplay" = a level is loaded
+// (the pause menu is then confirmed with Enter / Space, which press cross); before that the left
+// button confirms. Stasis is not on the pages read so far: triangle is a guess.
+constexpr KbmAction kKbmActionsDse[] = {
+    {"fire", "fire (R1); menus before a level: confirm (cross)", PadOut::R1, PadOut::Cross, "Mouse1"},
+    {"alt_fire", "alt-fire mode (R2)", PadOut::R2, PadOut::None, "Mouse2"},
+    {"reload", "reload (L1)", PadOut::L1, PadOut::None, "R"},
+    {"melee", "melee strike (L2)", PadOut::L2, PadOut::None, "Mouse3, V, F"},
+    {"kinesis", "Kinesis: pull / drop (cross)", PadOut::Cross, PadOut::None, "E"},
+    {"stasis", "triangle (Stasis: a guess)", PadOut::Triangle, PadOut::None, "Q"},
+    {"fast_reticule", "faster reticule, held (circle)", PadOut::Circle, PadOut::None, "Shift"},
+    {"weapon_up", "change weapon (d-pad up)", PadOut::Up, PadOut::Up, "Up, W, WheelUp"},
+    {"weapon_down", "change weapon (d-pad down)", PadOut::Down, PadOut::Down, "Down, S, WheelDown"},
+    {"weapon_left", "change weapon (d-pad left)", PadOut::Left, PadOut::Left, "Left, A"},
+    {"weapon_right", "change weapon (d-pad right)", PadOut::Right, PadOut::Right, "Right, D"},
+    {"pause", "pause menu (START); menus before a level: back (circle)", PadOut::Start, PadOut::Circle, "Esc"},
+    {"menu_confirm", "confirm (cross; START too before a level: the title screen)", PadOut::Cross, PadOut::CrossStart, "Enter, Space"},
+    {"menu_back", "back (circle)", PadOut::Circle, PadOut::Circle, "Backspace"},
+    {"select", "SELECT", PadOut::Select, PadOut::Select, "Tab"},
+};
+// The game is one whose mouse moves an on-screen pointer (set from PARAM.SFO's TITLE_ID at first use).
+bool pad_pointer_title() {
+    static const bool v = sfo_string("TITLE_ID") == "NPEB00347";
+    return v;
+}
+const KbmAction* kbm_tab() { return pad_pointer_title() ? kKbmActionsDse : kKbmActions; }
+size_t kbm_n() { return pad_pointer_title() ? std::size(kKbmActionsDse) : std::size(kKbmActions); }
+constexpr size_t kKbmCount = std::max(std::size(kKbmActions), std::size(kKbmActionsDse));  // array bound
 
 constexpr u16 kWheelUp = 0x100, kWheelDown = 0x101;  // pseudo keys
 struct KeyName { const char* name; u16 vk; };
@@ -869,7 +900,7 @@ void write_default_bindings(const std::string& path) {
                  "# Backslash Semicolon Quote Comma Period Slash Backquote Mouse1 (left) Mouse2 (right)\n"
                  "# Mouse3 (middle) Mouse4 Mouse5 (side) WheelUp WheelDown. F1 (free the mouse), F5-F7,\n"
                  "# F9, F11 and F12 belong to the runtime.\n\n");
-    for (const KbmAction& a : kKbmActions) std::fprintf(f, "%-14s = %-24s # %s\n", a.name, a.keys, a.what);
+    for (size_t i = 0; i < kbm_n(); i++) if (const KbmAction& a = kbm_tab()[i]; true) std::fprintf(f, "%-14s = %-24s # %s\n", a.name, a.keys, a.what);
     std::fprintf(f, "\n# mouse look: degrees per mouse count (RFOM_MOUSE_SENS wins), 1 = inverted vertical look\n"
                     "mouse_sensitivity = 0.06\ninvert_y = 0\n");
     std::fclose(f);
@@ -884,7 +915,7 @@ void add_keys(KbmConfig& c, u8 action, const std::string& list, const char* wher
         k.erase(std::remove_if(k.begin(), k.end(), [](char ch) { return std::isspace(u8(ch)); }), k.end());
         if (k.empty() || _stricmp(k.c_str(), "none") == 0) continue;
         if (const u16 vk = key_code(k)) c.keys.push_back({vk, action});
-        else log(Log::Warn, "pad: %s: unknown key \"%s\" for %s", where, k.c_str(), kKbmActions[action].name);
+        else log(Log::Warn, "pad: %s: unknown key \"%s\" for %s", where, k.c_str(), kbm_tab()[action].name);
     }
 }
 
@@ -894,7 +925,7 @@ const KbmConfig& kbm_config() {
         KbmConfig c;
         std::string per[kKbmCount];
         bool named[kKbmCount] = {};
-        for (size_t a = 0; a < kKbmCount; a++) per[a] = kKbmActions[a].keys;
+        for (size_t a = 0; a < kbm_n(); a++) per[a] = kbm_tab()[a].keys;
         const std::string path = (std::filesystem::path(launch_options().user_root) / "keybindings.txt").string();
         FILE* f = std::fopen(path.c_str(), "r");
         if (!f) {
@@ -914,8 +945,8 @@ const KbmConfig& kbm_config() {
                 if (name == "mouse_sensitivity") { c.mouse_sens = std::strtof(value.c_str(), nullptr); continue; }
                 if (name == "invert_y") { c.invert_y = std::atoi(value.c_str()) != 0; continue; }
                 size_t a = 0;
-                while (a < kKbmCount && name != kKbmActions[a].name) a++;
-                if (a == kKbmCount) { log(Log::Warn, "pad: %s: unknown action \"%s\"", path.c_str(), name.c_str()); continue; }
+                while (a < kbm_n() && name != kbm_tab()[a].name) a++;
+                if (a == kbm_n()) { log(Log::Warn, "pad: %s: unknown action \"%s\"", path.c_str(), name.c_str()); continue; }
                 per[a] = value;
                 named[a] = true;
                 n++;
@@ -1026,7 +1057,13 @@ void press_out(PadState& s, PadOut o, int& mx, int& my, bool tap = true, bool fr
 // wheel not while F1 has the mouse detached); RFOM_KEY_SCRIPT keys always.
 void apply_kbm_bindings(PadState& s, bool focused, bool detached, std::chrono::steady_clock::time_point now) {
     if (g_kbm_keys.empty()) g_kbm_keys = kbm_config().keys;
-    const bool gameplay = steady_ms(now) - g_r2_player_ms.load() < 250;
+    bool gameplay = steady_ms(now) - g_r2_player_ms.load() < 250;
+    if (pad_pointer_title()) {  // a level's data has been opened (cell_fs note_level)
+        static std::string lvl;
+        static u32 lt = 0;
+        if (lt++ % 15 == 0) lvl = fs_last_level_pack();
+        gameplay = !lvl.empty();
+    }
     const double t = std::chrono::duration<double>(now - g_pad_epoch).count();
     if (int n = g_mouse_wheel.exchange(0); n && focused && !detached) {
         WheelTaps& w = n > 0 ? g_wheel_up : g_wheel_down;
@@ -1049,10 +1086,10 @@ void apply_kbm_bindings(PadState& s, bool focused, bool detached, std::chrono::s
         if (g_pad_log && down != k.down) {
             if (down) k.scripted = scripted;
             log(Log::Info, "pad log: key %s %s (%s; %s) at %.3f s", key_label(k.vk).c_str(), down ? "down" : "up",
-                k.scripted ? "key script" : "our window has the focus", kKbmActions[k.action].name, t);
+                k.scripted ? "key script" : "our window has the focus", kbm_tab()[k.action].name, t);
         }
         if (down && !k.down) {
-            k.out = gameplay ? kKbmActions[k.action].game : kKbmActions[k.action].menu;
+            k.out = gameplay ? kbm_tab()[k.action].game : kbm_tab()[k.action].menu;
             k.since = now;
         }
         k.down = down;
@@ -1070,7 +1107,7 @@ void apply_kbm_bindings(PadState& s, bool focused, bool detached, std::chrono::s
 // Any key bound to START (in gameplay or menus) held right now (pad0_start_now: no press state)
 bool kbm_start_held() {
     for (const KbmKey& k : kbm_config().keys)
-        if ((kKbmActions[k.action].game == PadOut::Start || kKbmActions[k.action].menu == PadOut::Start) && k.vk < 0x100 && key(k.vk))
+        if ((kbm_tab()[k.action].game == PadOut::Start || kbm_tab()[k.action].menu == PadOut::Start) && k.vk < 0x100 && key(k.vk))
             return true;
     return false;
 }
@@ -1131,6 +1168,13 @@ void apply_mouse_script(std::chrono::steady_clock::time_point now) {
         return true;
     }();
     (void)loaded;
+    if (pad_pointer_title()) {  // pointer titles: the scripted counts (per poll) move the pointer
+        const f64 tp = std::chrono::duration<f64>(now - g_pad_epoch).count();
+        std::lock_guard<std::mutex> lkp(g_mouse_script_mutex);
+        for (const LookTest& l : g_mouse_script)
+            if (tp >= l.a && tp < l.b) { g_pointer_dx.fetch_add(int(l.x)); g_pointer_dy.fetch_add(int(l.y)); }
+        return;
+    }
     if (!(aim_hook_active(now) || r2_aim_active(now) || r3_aim_active(now))) return;
     const f64 t = std::chrono::duration<f64>(now - g_pad_epoch).count();
     std::lock_guard<std::mutex> lk(g_mouse_script_mutex);
@@ -1181,7 +1225,13 @@ void apply_keyboard_mouse(PadState& s) {
         // In gameplay the aim hook (aim_hook below; R2 / R3: r2_aim_hook / r3_aim_hook) turns the
         // player directly: hand it the rotation and leave the right stick alone. Elsewhere (front
         // end, menus, other executables) the stick mapping below drives the camera.
-        if (aim_hook_active(now) || r2_aim_active(now) || r3_aim_active(now)) {
+        if (pad_pointer_title()) {
+            // the mouse moves the game's pointer (the title's pointer hook takes the counts)
+            g_pointer_dx.fetch_add(mx);
+            g_pointer_dy.fetch_add(my);
+            g_mouse.yaw = g_mouse.pitch = LookAxis{};
+            g_mouse.last = now;
+        } else if (aim_hook_active(now) || r2_aim_active(now) || r3_aim_active(now)) {
             std::lock_guard<std::mutex> lk(g_aim_mutex);
             g_aim_pending_yaw += mx * rad_per_count;
             g_aim_pending_pitch += (mouse_invert_y() ? -my : my) * rad_per_count;
@@ -2278,6 +2328,13 @@ void r3_aim_hook(PPUContext& ctx, u8* base) {
 }
 } // namespace
 
+// Mouse counts since the last call (pointer titles: the mouse is captured as for mouse look, F1 frees it).
+bool pad_pointer_delta(int& dx, int& dy) {
+    dx = g_pointer_dx.exchange(0);
+    dy = g_pointer_dy.exchange(0);
+    return dx || dy;
+}
+
 // The pointer target a script item ("point=x/y" in RFOM_PAD_SCRIPT / RFOM_PAD_LIVE) holds right now.
 bool pad_script_point(s32& x, s32& y) {
     const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_pad_epoch).count();
@@ -2343,7 +2400,7 @@ std::string kbm_key_for_pad_button(u32 button, bool gameplay) {
     for (size_t a = 0; a < kKbmCount; a++) {
         PadState p;
         int mx = 0, my = 0;
-        press_out(p, gameplay ? kKbmActions[a].game : kKbmActions[a].menu, mx, my);
+        press_out(p, gameplay ? kbm_tab()[a].game : kbm_tab()[a].menu, mx, my);
         if (!((u32(p.d1) | u32(p.d2) << 16) & button)) continue;
         for (const KbmKey& k : kbm_config().keys)
             if (k.action == a) return key_label(k.vk);
