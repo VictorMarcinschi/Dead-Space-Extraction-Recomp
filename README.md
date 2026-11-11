@@ -117,9 +117,10 @@ movie player's events), `RFOM_PAD_SCRIPT=30:start,40:cross` (press buttons at gi
 It is an early port. Automated runs reach gameplay in the first chapter; nothing beyond that has been tested, and
 nobody has played it by hand yet.
 
-- **Controls are not adapted to the PC yet.** The menus and the aim follow the game's on-screen pointer, which a
-  controller's left stick moves (quickly). Direct mouse aim is planned; test scripts place the pointer with a
-  `point=x/y` item in `RFOM_PAD_SCRIPT`.
+- **Controls are new and lightly tested.** A controller works as on the console (left stick moves the reticule,
+  R1 fires). With keyboard and mouse the mouse moves the reticule and the left button fires; the full list is
+  written to `userdatakeybindings.txt` on first start and can be edited there. Inside the pause menu, confirm
+  with Enter or Space (the left button is fire while a level is loaded).
 - **Some draws are still skipped in the level** (a few per second): effects that read the depth buffer while it
   is being written.
 - **Movies are skipped** (see above): no logo movie, no outro.
