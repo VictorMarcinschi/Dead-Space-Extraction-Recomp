@@ -290,6 +290,10 @@ void Core::reset(State& s) {
     set(kSub3062 | 0x0184, kLocal); set(kSub3062 | 0x0188, kLocal); // NV3062 source / destination
     s.s2d_dma_dst = kLocal;
     set(kSub3089 | 0x0184, kLocal);             // NV3089 source image
+    // Rasteriser state PSGL also leaves at the context's start values (2026-11-11: every culled draw of
+    // Extraction had FRONT_FACE 0 and lost its front faces): cull face BACK, front face CCW.
+    set(0x1830, 0x0405);
+    set(0x1834, 0x0901);
 }
 
 // Immediate-mode vertex data: the values become the attribute's current value; completing

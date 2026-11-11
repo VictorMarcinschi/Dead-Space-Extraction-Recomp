@@ -12,22 +12,27 @@ on your machine.
 **Target:** NPEB00347 (Europe, app version 01.00), the PS3 release that came with the Dead Space 2 Limited
 Edition (disc BLES01040, "Bonus Content").
 
-**Status: work in progress, not playable yet.** The game boots to its title screen, main menu and first chapter
-briefing; see [Status and known issues](#status-and-known-issues).
+**Status: work in progress, not ready to play.** The game boots through its menus, creates and loads a save, and
+runs the first chapter in automated test runs; it has not been played by hand yet. See
+[Status and known issues](#status-and-known-issues).
 
 ## Screenshots
 
-Captured from the recompiled game running on Windows at 1280x720 (the game's own resolution); converted to JPEG
-only.
+Captured from the recompiled game in headless test runs on Windows at 1280x720 (the game's own resolution);
+converted to JPEG only.
 
 ![Title screen](docs/screenshots/title_screen.jpg)
 
-The title screen: the planet, the asteroid field and "Press START button", rendered through Direct3D 12 at 60
-frames per second.
+The title screen, rendered through Direct3D 12 at 60 frames per second.
 
-![Chapter 1 briefing](docs/screenshots/chapter1_briefing.jpg)
+![Select Difficulty](docs/screenshots/select_difficulty.jpg)
 
-The Chapter 1 briefing, "Worlds Apart", reached from the main menu's Story Mode.
+The difficulty menu, with the game's on-screen pointer on CONTINUE.
+
+![Chapter 1](docs/screenshots/chapter1_gameplay.jpg)
+
+Chapter 1, "Worlds Apart": the dig site, with the aiming reticle. The level runs at the game's own 30 frames
+per second.
 
 ## What works so far
 
@@ -38,8 +43,11 @@ The Chapter 1 briefing, "Worlds Apart", reached from the main menu's Story Mode.
 - **The PS3 underneath.** Lv-2 kernel calls, SPURS (tasksets, event flags, queues), cellGcm and the RSX command
   stream, cellFs with the game's HDD-game layout (`/dev_hdd0/game/NPEB00347`), libmixer audio, cellPad,
   message dialogs and save data are reimplemented for Windows.
-- **Rendering.** The game draws through Sony's PSGL; its RSX commands are translated to Direct3D 12. The title
-  screen, the main menu and the chapter briefing render at a steady 60 flips per second with no skipped draws.
+- **Rendering.** The game draws through Sony's PSGL; its RSX commands are translated to Direct3D 12. The menus
+  render at a steady 60 flips per second and the first chapter at the game's 30, with 1,300 to 2,000 draws per
+  frame.
+- **Saves.** The game creates a profile, writes its save (`NPEB00347-AUTO<n>`) into `userdata\` and loads it
+  again on the next start.
 - **Movies are skipped, not played.** The game's movie player (cellSail) is answered with empty sessions, so the
   logo movie ends at once and the front end comes up. Real PAMF playback is on the to-do list.
 - **PlayStation Move and the PlayStation Eye** report "not connected"; the game is meant to be played with a
@@ -106,16 +114,20 @@ movie player's events), `RFOM_PAD_SCRIPT=30:start,40:cross` (press buttons at gi
 
 ## Status and known issues
 
-It is an early port; nothing past the first chapter briefing has been reached yet.
+It is an early port. Automated runs reach gameplay in the first chapter; nothing beyond that has been tested, and
+nobody has played it by hand yet.
 
-- **The chapter briefing takes no input.** Neither BACK nor CONTINUE responds to the d-pad, the stick or cross.
-  The screen may want the on-screen pointer the game uses for its Move and Wii controls; this is the current
-  work item (`docs/BOOT_NPEB00347.md`).
+- **Controls are not adapted to the PC yet.** The menus and the aim follow the game's on-screen pointer, which a
+  controller's left stick moves (quickly). Direct mouse aim is planned; test scripts place the pointer with a
+  `point=x/y` item in `RFOM_PAD_SCRIPT`.
+- **Some draws are still skipped in the level** (a few per second): effects that read the depth buffer while it
+  is being written.
 - **Movies are skipped** (see above): no logo movie, no outro.
+- **System dialogs have no window yet**: their text goes to the log and they are answered automatically.
 - Only NPEB00347 version 01.00 is supported: the recompiled code and the game patch addresses are made for that
   executable.
 - Windows only.
-- The front end has not been compared with footage of the console version yet (logo, menu panels).
+- The picture has not been compared with footage of the console version yet.
 
 The engineering notes are in `docs/`: `DISCOVERY_NPEB00347.md` (what the game's files and executable contain)
 and `BOOT_NPEB00347.md` (every boot step, the cause and the fix, in order).

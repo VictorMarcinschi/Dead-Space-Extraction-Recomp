@@ -129,9 +129,9 @@ struct DrawLister {
                                 c.st.vp_mem[s * 4 + 3], (c.st.vp_mem[s * 4 + 3] & 1) ? "  END" : "");
             std::printf("\n    surface %08X target %X color @%08X pitch %08X zeta @%08X clip %08X/%08X viewport %08X/%08X\n",
                         R(0x208), R(0x220), R(0x210), R(0x20C), R(0x214), R(0x200), R(0x204), R(0xA00), R(0xA04));
-            std::printf("    vp start %u inputs %04X outputs %08X | fp %08X control %08X | blend %u %08X/%08X eq %08X | depth %u func %X write %u | cull %u\n",
+            std::printf("    vp start %u inputs %04X outputs %08X | fp %08X control %08X | blend %u %08X/%08X eq %08X | depth %u func %X write %u | cull %u face %X front %X\n",
                         R(0x1EA0), R(0x1FF0), R(0x1FF4), R(0x8E4), R(0x1D60), R(0x310), R(0x314), R(0x318), R(0x320), R(0xA74), R(0xA6C),
-                        R(0xA70) & 1, R(0x183C));
+                        R(0xA70) & 1, R(0x183C), R(0x1830), R(0x1834));
             std::printf("    alpha test %u func %X ref %02X | aa control %08X | poly offset fill %u scale %g bias %g | branch bits %08X\n", R(0x304),
                         R(0x308), R(0x30C) & 0xFF, R(0x1D7C), R(0xA68), std::bit_cast<float>(R(0xA78)), std::bit_cast<float>(R(0xA7C)), R(0x1FF8));
             if (R(0x328) & 1)

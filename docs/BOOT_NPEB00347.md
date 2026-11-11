@@ -180,3 +180,48 @@ draws: **texture format 97** (142 draws per 150 frames) and **sampling the bound
 Still to do, in this order: what the scene waits for (and the missing 2D layer: pointer sprite, menu panels,
 logo, prompts); the two renderer gaps; the SPU lockstep run (every run so far used `RFOM_SPU_RECOMPILED=0`);
 movie playback.
+
+## 2026-11-11 (late): the missing 2D layer and faces were culled front faces; Chapter 1 plays (dse_boot22 .. 25)
+
+**Cause of the "missing" picture parts.** Frame captures (`--rsx-capture gamedata\captures\auto --rsx-capture-at
+2400,6500`; a path with spaces breaks the boot script's argument list, use a relative one) replayed with
+`rfom-rsx-replay --headless --draws`: the menu's text is drawn with depth test and culling off, but its panels,
+cards, buttons, prompts and the pointer are quads drawn **with culling on and FRONT_FACE never written** (0).
+PSGL leaves the rasteriser state at the context's start values, as it does the DMA objects. The renderer took
+"front 0" as clockwise, so every culled draw lost its front faces: no menu panels, no logo, no pointer, an
+asteroid without its lit side, and in the level the whole foreground layer.
+- Fix: `rsx::Core::reset` sets CULL_FACE = BACK (0x405) and FRONT_FACE = CCW (0x901); the pipeline also treats a
+  0 from older captures as CCW. `rfom-rsx-replay --draws` prints cull face and front face.
+- Replays of both captures before / after (`gamedata\replay\`): frame 2400 goes from bare text over the planet
+  to the full Select Profile screen (frames, three profile cards with emblems, button prompt, BACK / CONTINUE,
+  the pointer's cross-hair lines and ring); frame 6500 from "a suited figure in a dark room" to **the opening's
+  video-log hologram** (a woman speaking, scanlines) in front of that room. Both replays: 0 skipped draws, end
+  state matches the game.
+
+**So the level was running all along:** the opening is about two minutes of video log (sound on the front
+channels the whole time), then the camera moves through the facility and out to the dig site. START opens the
+Pause menu (Weapon Info, Options, How To Play, Restart Level, Quit To Main Menu, RESUME GAME).
+
+**dse_boot25** (330 s, native SPU code on, the script below): title screen with the logo, Main Menu, Select
+Profile, **Select Difficulty** (Normal / Hard / Expert / Impossible), the briefing, the level; at flip 12300
+gameplay with the aiming reticle, a companion and the dig site; 30.0 flips/s, 1,340-1,980 draws per frame.
+`30:start,40:cross,50-52:point=580/195,51:cross,55-57:point=746/657,56:cross,62-64:point=440/134,63:cross,`
+`70-72:point=775/657,71:cross,80-82:point=775/657,81:cross,90-92:point=775/657,91:cross,100-102:point=775/657,101:cross`
+
+**Also in this round**
+- Texture formats **R5G5B5A1 (0x97)** and D1R5G5B5 (0x9D): rewritten to A1R5G5B5 at upload (142 draws per 150
+  frames were skipped for 0x97 before).
+- **SPU, static list v1 verified by use:** `RFOM_SPU_LOCKSTEP=1` run to the level (dse_boot24) reported no
+  mismatch (the totals line is printed at exit and the run was ended by its timeout), and dse_boot25 ran on the
+  compiled code. The game's SPU use is light: 16 short task runs in a boot.
+- `RFOM_MSGDIALOG` / pointer / snapshot tools as described above.
+
+**Open**
+- **"Sampling the bound depth surface while writing it"**: still skips 35-110 draws per 150 frames in the level
+  (an A8R8G8B8 read of the bound Z24S8 surface with depth writes on); the captured frame 6500 has none, so it
+  needs a capture of a frame that has one.
+- Movies are skipped (cellSail without decoders); message dialogs have no UI; the hardware-cursor calls are
+  unused.
+- Nothing has been played by a person yet: input is a controller's left stick moving the pointer (fast), or
+  the script's `point=`. Direct mouse aim belongs in `dse_pointer_hook`.
+- Not compared with console footage; not shown to anyone in a window yet.

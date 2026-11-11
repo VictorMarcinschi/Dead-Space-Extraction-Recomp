@@ -4245,6 +4245,10 @@ static bool tex_format(u32 f, TexFormat& t) {
     case 0x82: t = {DXGI_FORMAT_B5G5R5A1_UNORM, 2, 0, 2, 0, false}; return true;           // A1R5G5B5
     case 0x83: t = {DXGI_FORMAT_B4G4R4A4_UNORM, 2, 0, 2, 0, false}; return true;           // A4R4G4B4
     case 0x84: t = {DXGI_FORMAT_B5G6R5_UNORM, 2, 0, 2, 0, false}; return true;             // R5G6B5
+    // R5G5B5A1 (RRRRRGGG GGBBBBBA; Dead Space Extraction's first scene) and D1R5G5B5 (alpha reads 1): no such
+    // D3D layout, so the texels are rewritten to A1R5G5B5 at upload (swap codes 97 / 98 below).
+    case 0x97: t = {DXGI_FORMAT_B5G5R5A1_UNORM, 2, 0, 97, 0, false}; return true;          // R5G5B5A1
+    case 0x9D: t = {DXGI_FORMAT_B5G5R5A1_UNORM, 2, 0, 98, 0, false}; return true;          // D1R5G5B5
     case 0x85: t = {DXGI_FORMAT_B8G8R8A8_UNORM, 4, 0, 4, 0, false}; return true;           // A8R8G8B8
     case 0x9E: t = {DXGI_FORMAT_B8G8R8X8_UNORM, 4, 0, 4, 0, false}; return true;           // D8R8G8B8 (R2's front end; alpha reads 1)
     case 0x86: t = {DXGI_FORMAT_BC1_UNORM, 0, 8, 0, 0, false}; return true;                // DXT1
@@ -4517,6 +4521,12 @@ Texture* Renderer::Impl::upload_texture(Core& c, u32 unit, std::string& why) {
                     std::memcpy(o, &depth, 4);
                 } else if (tf.swap == 4) {
                     for (u32 k = 0; k < bpp; k += 4) { u32 v = read_be32(in + k); std::memcpy(o + k, &v, 4); }
+                } else if (tf.swap == 97) {  // R5G5B5A1 -> A1R5G5B5
+                    const u16 v = read_be16(in), a = u16((v >> 1) | ((v & 1) << 15));
+                    std::memcpy(o, &a, 2);
+                } else if (tf.swap == 98) {  // D1R5G5B5 -> A1R5G5B5 with alpha 1
+                    const u16 a = u16(read_be16(in) | 0x8000);
+                    std::memcpy(o, &a, 2);
                 } else if (tf.swap == 2) {
                     for (u32 k = 0; k < bpp; k += 2) { o[k] = in[k + 1]; o[k + 1] = in[k]; }
                 } else {
@@ -8104,6 +8114,7 @@ void Renderer::Impl::draw(Core& c, const DrawCall& d) {
         if ((ssr > 0 || water > 0) && ssr_frame != frame) ssr_pass(c, tg);
     }
     u32 cull_on = R(CULL_FACE_ENABLE) & 1, cull = R(CULL_FACE), front = R(FRONT_FACE);
+    if (!front) front = 0x901;  // never written: the context's start value, CCW (see the pipeline's FrontCounterClockwise; also keeps old pipeline-library entries for "front 0" from being reused)
     if (cull_on && cull == 0x408) return skip("culling front and back faces");
     u32 depth_func = R(DEPTH_FUNC), depth_write = R(DEPTH_MASK) & 1;
     u32 rt_formats[4] = {};
@@ -8187,7 +8198,10 @@ void Renderer::Impl::draw(Core& c, const DrawCall& d) {
             pd.RasterizerState.CullMode = !cull_on ? D3D12_CULL_MODE_NONE : cull == 0x404 ? D3D12_CULL_MODE_FRONT : D3D12_CULL_MODE_BACK;
             // Winding as D3D sees the render target: no vertical flip in the transform, so unchanged
             // (the front end's full-screen quads, front CCW with back faces culled, are visible this way).
-            pd.RasterizerState.FrontCounterClockwise = (front == 0x901);
+            // (front 0: FRONT_FACE never written. The console's context starts at CCW and PSGL never sets it: Dead
+            // Space Extraction culled every front face, an asteroid without its lit side, a figure without a face.
+            // rsx::Core::reset sets the default; captures taken before that still hold 0.)
+            pd.RasterizerState.FrontCounterClockwise = (front == 0x901 || front == 0);
             pd.RasterizerState.DepthClipEnable = depth_clip ? TRUE : FALSE;  // off: depth clamped to the viewport range
             pd.DepthStencilState.DepthEnable = depth_test && debug_raw.find('d') == std::string::npos;
             pd.DepthStencilState.DepthWriteMask = depth_write ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
