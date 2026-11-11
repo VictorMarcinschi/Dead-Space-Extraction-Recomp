@@ -15,6 +15,10 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 namespace rfom::hle {
 
@@ -55,6 +59,7 @@ void dse_edat_compare_hook(PPUContext& ctx, u8* base) {
 // frame (or takes the Move's position), sub_004C7FB4 turns them into pixels. The hook at sub_004C7FB4's entry
 // (r3 = the cursor object, its record at +0x180) can set x / y:
 // - RFOM_PAD_SCRIPT / RFOM_PAD_LIVE "a-b:point=x/y" holds the pointer at that display pixel (test scripts);
+// - RFOM_DSE_MOUSE_POINTER=1 puts the pointer under the mouse while the game window has the focus (opt-in);
 // - RFOM_DSE_POINTER_LOG=1 logs the position whenever it has moved, at most four times a second.
 // Without either it changes nothing. (The place for direct mouse aim later.)
 constexpr u32 kDsePointerHook = 0x004C7FB4;
@@ -71,7 +76,25 @@ void dse_pointer_hook(PPUContext& ctx, u8* base) {
     const u32 rec = ld32(base, u32(ctx.r[3]) + 0x180);
     if (!rec || !mem::is_committed(rec + 0x54)) return;
     s32 px, py;
-    if (pad_script_point(px, py)) {
+    bool have = pad_script_point(px, py);
+#ifdef _WIN32
+    // RFOM_DSE_MOUSE_POINTER=1 (opt-in, 2026-11-11): while the game window has the focus and the mouse is over
+    // its picture, the pointer is where the mouse is (the window's client area maps to the 1280x720 display).
+    static const bool mouse_on = [] { const char* e = std::getenv("RFOM_DSE_MOUSE_POINTER"); return e && e[0] == '1'; }();
+    if (!have && mouse_on) {
+        static HWND wnd = nullptr;
+        if (!wnd || !IsWindow(wnd)) wnd = FindWindowW(L"rfom", nullptr);
+        POINT p;
+        RECT rc;
+        if (wnd && GetForegroundWindow() == wnd && GetCursorPos(&p) && ScreenToClient(wnd, &p) && GetClientRect(wnd, &rc) && rc.right > 0 &&
+            rc.bottom > 0 && p.x >= 0 && p.y >= 0 && p.x < rc.right && p.y < rc.bottom) {
+            px = s32(p.x * 1280 / rc.right);
+            py = s32(p.y * 720 / rc.bottom);
+            have = true;
+        }
+    }
+#endif
+    if (have) {
         const float x = std::clamp(float(px) / 1280.0f, 0.0f, 1.0f), y = std::clamp(float(py) / 720.0f, 0.0f, 1.0f);
         u32 bx, by;
         std::memcpy(&bx, &x, 4); std::memcpy(&by, &y, 4);

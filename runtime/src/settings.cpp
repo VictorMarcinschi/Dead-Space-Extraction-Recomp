@@ -169,7 +169,7 @@ bool write_file(const std::filesystem::path& path, const std::map<std::string, s
     std::filesystem::create_directories(path.parent_path(), ec);
     std::ofstream out(path, std::ios::trunc);
     if (!out) return false;
-    out << "# Heavenly Sword (rfom) settings. KEY=value, one per line; the keys are the RFOM_* switches\n"
+    out << "# Dead Space Extraction (rfom) settings. KEY=value, one per line; the keys are the RFOM_* switches\n"
            "# without the prefix (see CLAUDE.md). An RFOM_* variable in the environment wins.\n"
            "# Edited by the F10 settings window; most settings apply at the next start.\n";
     for (const Setting& s : kSettings) {
@@ -711,7 +711,7 @@ void paint(ID2D1RenderTarget* rt, Ui& u) {
     p.frame(panel, col(0xFFFFFF, .09f), 10);
 
     // header
-    p.text(L"HEAVENLY SWORD", {36, 16, 500, 34}, {L"Bahnschrift", 13, DWRITE_FONT_WEIGHT_SEMI_BOLD}, col(kAccent), DWRITE_TEXT_ALIGNMENT_LEADING, 3.f);
+    p.text(L"DEAD SPACE EXTRACTION", {36, 16, 500, 34}, {L"Bahnschrift", 13, DWRITE_FONT_WEIGHT_SEMI_BOLD}, col(kAccent), DWRITE_TEXT_ALIGNMENT_LEADING, 3.f);
     p.text(L"PC SETTINGS", {34, 32, 500, 74}, {L"Bahnschrift", 32, DWRITE_FONT_WEIGHT_BOLD}, col(kText), DWRITE_TEXT_ALIGNMENT_LEADING, 1.f);
     p.gradient({0, kHead - 1, kW, kHead + 1}, {0, 0}, {kW * .7f, 0}, col(kAccent, .9f), col(kAccent, 0));
     draw_hints(p, u);
@@ -1018,7 +1018,7 @@ void show_dialog(void* owner_hwnd) {
     v.back = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"rfom_settings_dim", L"", WS_POPUP, c.left, c.top, cw, ch, owner,
                              nullptr, GetModuleHandleW(nullptr), nullptr);
     if (v.back) SetLayeredWindowAttributes(v.back, 0, 150, LWA_ALPHA);
-    v.wnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW, L"rfom_settings", L"Heavenly Sword settings", WS_POPUP, v.x, v.y, v.w, v.h,
+    v.wnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW, L"rfom_settings", L"Dead Space Extraction settings", WS_POPUP, v.x, v.y, v.w, v.h,
                             v.back ? v.back : owner, nullptr, GetModuleHandleW(nullptr), nullptr);
     BITMAPINFO bi{};
     bi.bmiHeader = {sizeof(BITMAPINFOHEADER), v.w, -v.h, 1, 32, BI_RGB};

@@ -253,7 +253,7 @@ bool create_window(u32 w, u32 h) {
         }
         RECT r{0, 0, cw, ch};
         AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-        HWND hwnd = CreateWindowExW(0, L"rfom", L"Heavenly Sword", WS_OVERLAPPEDWINDOW, x, y,
+        HWND hwnd = CreateWindowExW(0, L"rfom", L"Dead Space Extraction", WS_OVERLAPPEDWINDOW, x, y,
                                     r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
         if (hwnd) {
             log(Log::Info, "display: window %ldx%ld (display scaling %.0f %%; F11 / Alt+Enter: fullscreen)", cw, ch, dpi_scale * 100.0);
@@ -960,7 +960,7 @@ void render(u32 W, u32 H, u32 done, u32 total, const char* phase, double eta_s, 
         };
         GdiFlush();  // (direct pixel writes above, GDI from here on)
         // top left: the disc's wordmark (composed into the background), else "RESISTANCE 3"
-        if (!c.logo_scaled.w) text(title, int(H) / 22, int(H) / 14 - int(extent(title, L"R").cy) / 2, cream, L"HEAVENLY SWORD", TA_LEFT);
+        if (!c.logo_scaled.w) text(title, int(H) / 22, int(H) / 14 - int(extent(title, L"R").cy) / 2, cream, L"DEAD SPACE EXTRACTION", TA_LEFT);
         // the heading, letter-spaced capitals, between two tapered gold rules that end in blade lozenges
         const std::wstring heading = L"PREPARING SHADERS";
         SetTextCharacterExtra(dc, std::max(2, int(H) / 150));
