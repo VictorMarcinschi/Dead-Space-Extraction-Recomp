@@ -119,8 +119,9 @@ nobody has played it by hand yet.
 
 - **Controls are new and lightly tested.** A controller works as on the console (left stick moves the reticule,
   R1 fires). With keyboard and mouse the mouse moves the reticule and the left button fires; the full list is
-  written to `userdatakeybindings.txt` on first start and can be edited there. Inside the pause menu, confirm
-  with Enter or Space (the left button is fire while a level is loaded).
+  written to `userdata\keybindings.txt` on first start and can be edited there. In the pause menu the left button
+  confirms and Esc resumes (or goes back a page). Hold X where the game asks you to shake the controller; on a
+  controller without a motion sensor, hold a stick click.
 - **Some draws are still skipped in the level** (a few per second): effects that read the depth buffer while it
   is being written.
 - **Movies are skipped** (see above): no logo movie, no outro.

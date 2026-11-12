@@ -775,6 +775,7 @@ enum class PadOut : u8 {
     // sprint: L2 held at least 400 ms (and while the key is), so a quick press is never read as
     // R2's crouch tap (owner 2026-10-29: tapping Shift crouched)
     L2Hold,
+    Shake,  // the motion sensor reads as a shaken controller while held (apply_kbm_bindings, shake_sensors)
 };
 struct KbmAction {
     const char* name;   // keybindings.txt
@@ -812,8 +813,8 @@ constexpr KbmAction kKbmActions[] = {
 // (pad_pointer_delta -> the title's pointer hook), not a camera. Controls from the game's own "How To
 // Play > wireless controller" page: R1 fire, R2 alt-fire mode, L1 / square reload, d-pad change weapon,
 // L2 melee, cross Kinesis, circle held = faster reticule, START pause. "Gameplay" = a level is loaded
-// (the pause menu is then confirmed with Enter / Space, which press cross); before that the left
-// button confirms. Stasis is not on the pages read so far: triangle is a guess.
+// and the game is not paused; before a level and in the pause menu (dse_paused) the menu column applies:
+// the left button confirms, and the pause key clicks the pause menu's bottom button (g_menu_click_ms). Stasis is not on the pages read so far: triangle is a guess.
 constexpr KbmAction kKbmActionsDse[] = {
     {"fire", "fire (R1); menus before a level: confirm (cross)", PadOut::R1, PadOut::Cross, "Mouse1"},
     {"alt_fire", "alt-fire mode (R2)", PadOut::R2, PadOut::None, "Mouse2"},
@@ -830,6 +831,7 @@ constexpr KbmAction kKbmActionsDse[] = {
     {"menu_confirm", "confirm (cross; START too before a level: the title screen)", PadOut::Cross, PadOut::CrossStart, "Enter, Space"},
     {"menu_back", "back (circle)", PadOut::Circle, PadOut::Circle, "Backspace"},
     {"select", "SELECT", PadOut::Select, PadOut::Select, "Tab"},
+    {"shake", "shake the controller (the motion sensor), held", PadOut::Shake, PadOut::Shake, "X"},
 };
 // The game is one whose mouse moves an on-screen pointer (set from PARAM.SFO's TITLE_ID at first use).
 bool pad_pointer_title() {
@@ -1020,10 +1022,22 @@ struct WheelTaps {
 };
 WheelTaps g_wheel_up, g_wheel_down;
 
+// "Shake the controller" without shaking one (Dead Space Extraction's shake prompts; its pad reader, sub_00472118,
+// tests the raw sensor words: x and z outside 475..555, y outside 330..470). While the shake key is held, or a
+// stick is clicked on a controller without an accelerometer (pointer titles; the game does not use L3 / R3), the
+// sensor words swing past those limits 7 times a second (shake_sensors, at the end of read_pad).
+bool g_shake = false;
+// When the pause key was pressed in the pointer title's pause menu (steady_ms; 0 = not): for kMenuClickMs the
+// pointer is held on the menu's bottom button (640, 657 of 1280x720: RESUME GAME, a page's BACK) and cross is
+// pressed from 150 to 300 ms of it.
+std::atomic<s64> g_menu_click_ms{0};
+constexpr s64 kMenuClickMs = 400;
+
 // (tap: an L2Tap is within its 120 ms; front: CrossStart adds START)
 void press_out(PadState& s, PadOut o, int& mx, int& my, bool tap = true, bool front = false) {
     switch (o) {
     case PadOut::None: break;
+    case PadOut::Shake: break;  // (not a button: apply_kbm_bindings sets g_shake)
     case PadOut::L2Tap: if (tap) { s.d2 |= BTN_L2; s.l2 = 255; } break;
     case PadOut::SquareTap: if (tap) s.d2 |= BTN_SQUARE; break;
     case PadOut::TriangleTap: if (tap) s.d2 |= BTN_TRIANGLE; break;
@@ -1058,11 +1072,16 @@ void press_out(PadState& s, PadOut o, int& mx, int& my, bool tap = true, bool fr
 void apply_kbm_bindings(PadState& s, bool focused, bool detached, std::chrono::steady_clock::time_point now) {
     if (g_kbm_keys.empty()) g_kbm_keys = kbm_config().keys;
     bool gameplay = steady_ms(now) - g_r2_player_ms.load() < 250;
+    // The pointer title's pause menu inside a level: the menu column applies (the left button confirms), and
+    // the pause key clicks the menu's bottom button, RESUME GAME or a page's BACK (g_menu_click_ms). The game's
+    // own START does not resume: it confirms whatever entry the pointer is on (Quit To Main Menu included).
+    bool paused = false;
     if (pad_pointer_title()) {  // a level's data has been opened (cell_fs note_level)
         static std::string lvl;
         static u32 lt = 0;
         if (lt++ % 15 == 0) lvl = fs_last_level_pack();
         gameplay = !lvl.empty();
+        paused = gameplay && dse_paused();
     }
     const double t = std::chrono::duration<double>(now - g_pad_epoch).count();
     if (int n = g_mouse_wheel.exchange(0); n && focused && !detached) {
@@ -1089,7 +1108,12 @@ void apply_kbm_bindings(PadState& s, bool focused, bool detached, std::chrono::s
                 k.scripted ? "key script" : "our window has the focus", kbm_tab()[k.action].name, t);
         }
         if (down && !k.down) {
-            k.out = gameplay ? kbm_tab()[k.action].game : kbm_tab()[k.action].menu;
+            k.out = gameplay && !paused ? kbm_tab()[k.action].game : kbm_tab()[k.action].menu;
+            if (paused && kbm_tab()[k.action].game == PadOut::Start) {
+                k.out = PadOut::None;
+                g_menu_click_ms.store(steady_ms(now));
+                if (g_pad_log) log(Log::Info, "pad log: pause key in the pause menu: clicking the bottom button at %.3f s", t);
+            }
             k.since = now;
         }
         k.down = down;
@@ -1097,7 +1121,13 @@ void apply_kbm_bindings(PadState& s, bool focused, bool detached, std::chrono::s
         const bool tap_kind = k.out == PadOut::L2Tap || k.out == PadOut::SquareTap || k.out == PadOut::TriangleTap;
         const bool min_hold = (k.out == PadOut::SquareHold && now - k.since < std::chrono::milliseconds(700)) ||
                               (k.out == PadOut::L2Hold && now - k.since < std::chrono::milliseconds(400));
+        if (down && k.out == PadOut::Shake) g_shake = true;
         if (down || (tap && tap_kind) || min_hold) press_out(s, k.out, mx, my, tap, front);  // (a tap / hold outlasts a quick release)
+    }
+    if (const s64 c = g_menu_click_ms.load()) {  // the pointer is held on the button meanwhile (pad_script_point)
+        const s64 d = steady_ms(now) - c;
+        if (d >= 150 && d < 300) s.d2 |= BTN_CROSS;
+        if (d >= kMenuClickMs) g_menu_click_ms.store(0);
     }
     // pressed keys win on the sticks (both directions held = centre)
     if (mx) s.lx = axis(mx & 1, mx & 2) == 0x80 ? s.lx : axis(mx & 1, mx & 2);
@@ -1409,6 +1439,13 @@ Sensors pad_sensors(const HostPad& h) {
     if (h.has_gyro) r.g = q(512 + h.gyro[1] * 78.0f);  // yaw rate: ~123 counts per 90 degrees/s
     return r;
 }
+void shake_sensors(Sensors& r) {
+    const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_pad_epoch).count();
+    const double a = std::sin(t * 7.0 * 6.283185307179586), b = std::cos(t * 7.0 * 6.283185307179586);
+    r.x = u16(512 + std::lround(220.0 * a));
+    r.y = u16(399 - std::lround(160.0 * a));
+    r.z = u16(512 + std::lround(220.0 * b));
+}
 
 // A controller's buttons, triggers and sticks as the DualShock 3's (with the trigger swap; no per-game layout)
 void host_to_pad(const HostPad& h, PadState& s) {
@@ -1446,9 +1483,11 @@ void host_to_pad(const HostPad& h, PadState& s) {
 PadState read_pad(u32 port, Sensors* sensors = nullptr) {
     PadState s;
     if (port == 0) {
+        g_shake = false;
         const HostPad h = host_pad();
         if (sensors) *sensors = pad_sensors(h);
-        if (h.connected && !settings::dialog_open()) {  // (the settings overlay, F10, has the controller meanwhile)
+        if (h.connected && !settings::dialog_open()) {
+            if (pad_pointer_title() && !h.has_accel && (h.buttons & (HB_L3 | HB_R3))) g_shake = true;  // (the settings overlay, F10, has the controller meanwhile)
             host_to_pad(h, s);
             apply_modern_layout(s, h.buttons, h.lt > 30, h.rt > 30);
             auto off_centre = [](u8 v) { return v < 0x80 - 0x20 || v > 0x80 + 0x20; };
@@ -1474,6 +1513,14 @@ PadState read_pad(u32 port, Sensors* sensors = nullptr) {
 #endif
     if (port == 0 && (g_pad_live || !g_script.empty())) apply_pad_script(s);  // after the controller: scripted sticks win
     if (port == 0) record_replay(s);
+    if (port == 0) {
+        static bool was = false;
+        if (g_pad_log && g_shake != was)
+            log(Log::Info, "pad log: shake %s at %.3f s", g_shake ? "on" : "off",
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - g_pad_epoch).count());
+        was = g_shake;
+        if (g_shake && sensors) shake_sensors(*sensors);
+    }
     return s;
 }
 
@@ -2337,7 +2384,9 @@ bool pad_pointer_delta(int& dx, int& dy) {
 
 // The pointer target a script item ("point=x/y" in RFOM_PAD_SCRIPT / RFOM_PAD_LIVE) holds right now.
 bool pad_script_point(s32& x, s32& y) {
-    const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_pad_epoch).count();
+    const auto now = std::chrono::steady_clock::now();
+    if (const s64 c = g_menu_click_ms.load(); c && steady_ms(now) - c < kMenuClickMs) { x = 640; y = 657; return true; }
+    const double t = std::chrono::duration<double>(now - g_pad_epoch).count();
     std::lock_guard<std::mutex> lk(g_script_mutex);
     for (const auto& p : g_script)
         if (p.point && t >= p.at && t < p.until) { x = p.px; y = p.py; return true; }

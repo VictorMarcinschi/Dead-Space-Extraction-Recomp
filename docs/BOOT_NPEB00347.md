@@ -265,3 +265,40 @@ moves landing within a few pixels of their targets (579, 209 for the profile car
 (left button), START (Esc) and cross alone (Enter). **Not checked: a real controller and a real mouse in a
 window** (to be confirmed in a visible run); the pointer's speed under the stick (about 1,000 pixels per second
 at full deflection) has not been compared with the console.
+
+## 2026-11-12: second visible run, pause menu and shake (dse_visible02, dse_boot30 .. 35)
+
+**Second visible run (dse_visible02, ~9 minutes, mouse and keyboard; no controller was tried).** Picture and
+sound reported very good at 60. Three input gaps reported: the left button does not confirm in the pause menu,
+Esc pressed again in the pause menu quits instead of resuming, and the game's "shake the controller" prompt has
+no key.
+
+**What the pause menu does (dse_boot30 / 31).** START opens it; a second START does **not** resume: it confirms
+the entry under the pointer (RESUME GAME when the pointer rests there, Quit To Main Menu in the visible run),
+and does nothing when the pointer is on no entry. Circle does nothing either. Only a cross on RESUME GAME (640,
+657) resumes; a page's BACK button is at the same place.
+
+**The paused state.** The cursor object (r3 of `sub_004C7FB4`) keeps a stack of focus owners at +0x1C4 /
++0x1C8, but they are heap windows of one class with nothing that names the pause menu (`RFOM_DSE_POINTER_DUMP=1`
+logs them). Snapshots of the heap and the data segment in both states (`RFOM_MEM_SNAP`, new
+`tools/shots/MemState.java`: memory that holds one value in every snapshot of state A and another in every
+snapshot of state B) gave two globals: **the word at 0x00769954 (game-state block 0x00769500 + 0x454) is 1
+while paused**, 0 while the level runs (read by about twenty gameplay functions, e.g. `sub_001800D8`,
+`sub_002479B0`), and the app state handler's byte at 0x0064EA18 is its inverse. Both also read "paused" while
+a level is loading.
+
+**Changes** (`cell_pad.cpp`, `game_patches.cpp` `dse_paused()`: read only, code words of two readers checked):
+- While paused the key table's menu column applies: **the left button confirms** (cross).
+- **Esc in the pause menu clicks the bottom button**: the pointer is held on (640, 657) for 400 ms and cross is
+  pressed from 150 to 300 ms of it. On the Pause page that is RESUME GAME, on a page (How To Play, ...) BACK.
+  Not handled: the "Are you sure you want to quit?" box has no button there (click Cancel). A controller's
+  START is passed through unchanged, as on the console.
+- **Shake**: the game's pad reader (`sub_00472118`) tests the raw sensor words (x and z outside 475..555, y
+  outside 330..470). New action `shake` (default key **X**, held): the sensor words swing past those limits 7
+  times a second. On a controller without an accelerometer (Xbox pads) holding a stick click (L3 / R3) does the
+  same; the game's own controls do not use the stick clicks.
+
+**Checked headless (dse_boot35):** Esc pauses, a left click on How To Play opens it, Esc goes back, Esc again
+resumes, Esc pauses again, a left click on Quit To Main Menu opens the confirmation box. The shake key's
+on / off is logged; **its effect on a shake prompt has not been seen** (no prompt reached in a test run), and
+nothing of this round has been tried in a window.

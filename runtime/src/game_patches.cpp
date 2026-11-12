@@ -118,9 +118,56 @@ void dse_pointer_hook(PPUContext& ctx, u8* base) {
             log(Log::Info, "pointer (record %08X): %.3f, %.3f = pixel %d, %d", rec, x, y, int(x * 1280.0f), int(y * 720.0f));
         }
     }
+    // RFOM_DSE_POINTER_DUMP=1 (debugging aid): once a second, the caller and the cursor object's first 0x200 bytes
+    static const bool dump_on = std::getenv("RFOM_DSE_POINTER_DUMP") != nullptr;
+    if (dump_on) {
+        static u32 calls = 0;
+        const u32 obj = u32(ctx.r[3]);
+        if (calls++ % 60 == 0 && mem::is_committed(obj + 0x1FF)) {
+            std::string s;
+            char w[12];
+            for (u32 o = 0; o < 0x200; o += 4) { std::snprintf(w, sizeof w, " %08X", ld32(base, obj + o)); s += w; }
+            log(Log::Info, "pointer dump: object %08X lr %08X:%s", obj, u32(ctx.lr), s.c_str());
+            for (u32 f : {0x1C4u, 0x1C8u}) {
+                const u32 o = ld32(base, obj + f);
+                static u32 seen[2] = {};
+                if (!o || o == seen[f == 0x1C4u] || !mem::is_committed(o - 0x40) || !mem::is_committed(o + 0x4FF)) continue;
+                seen[f == 0x1C4u] = o;
+                s.clear();
+                for (u32 k = 0; k < 0x540; k += 4) { std::snprintf(w, sizeof w, " %08X", ld32(base, o - 0x40 + k)); s += w; }
+                log(Log::Info, "pointer owner +%X = %08X, from -0x40:%s", f, o, s.c_str());
+            }
+        }
+    }
 }
 
 } // namespace
+
+// Dead Space Extraction: the game is paused (the pause menu or one of its pages is up). The word at 0x00769954
+// (the game-state block 0x00769500 + 0x454; about twenty gameplay functions read it, e.g. sub_001800D8 and
+// sub_002479B0) is 1 while the pause menu is open and 0 while the level runs (found with RFOM_MEM_SNAP of the
+// heap and data in both states, dse_boot34). Read only: the key layer uses it so a click confirms and Esc
+// leaves the menu (cell_pad.cpp). False for any other executable (code words of two readers checked).
+bool dse_paused() {
+    static const bool ok = [] {
+        const u8* b = mem::base();
+        const bool bytes = mem::is_committed(0x001800D8) && mem::is_committed(0x002479C8) && mem::is_committed(0x00769954) &&
+                           read_be32(b + 0x001800D8) == 0x8162D194u &&  // lwz r11,-0x2E6C(r2)
+                           read_be32(b + 0x001800E4) == 0x812B0454u &&  // lwz r9,0x454(r11)
+                           read_be32(b + 0x002479C8) == 0x812A0454u;    // lwz r9,0x454(r10)
+        return bytes;
+    }();
+    if (!ok) return false;
+    const bool paused = read_be32(mem::base() + 0x00769954) == 1;
+    static const bool log_on = std::getenv("RFOM_PAD_LOG") != nullptr;
+    if (log_on) {
+        static int was = -1, run_was = -1;
+        const int run = mem::base()[0x0064EA18];  // (the app state handler's byte, logged to learn what it means)
+        if (int(paused) != was || run != run_was) log(Log::Info, "pad log: game paused %d, state byte %d", int(paused), run);
+        was = paused; run_was = run;
+    }
+    return paused;
+}
 
 // game.self's movie player is polling a movie (R3 only; no other title has the hook).
 bool game_movie_playing() { return false; }
