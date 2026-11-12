@@ -52,6 +52,23 @@ if(MSVC)
   target_compile_options(liba52 PRIVATE /w)  # upstream code, built as is
 endif()
 
+# --- third-party: at3_standalone (FFmpeg's ATRAC3plus decoder, third_party/at3_standalone/README.rfom.md) ----
+add_library(at3_standalone STATIC
+  third_party/at3_standalone/atrac.cpp
+  third_party/at3_standalone/atrac3.cpp
+  third_party/at3_standalone/atrac3plus.cpp
+  third_party/at3_standalone/atrac3plusdec.cpp
+  third_party/at3_standalone/atrac3plusdsp.cpp
+  third_party/at3_standalone/get_bits.cpp
+  third_party/at3_standalone/fft.cpp
+  third_party/at3_standalone/mem.cpp
+  third_party/at3_standalone/rfom_shim/av_log.cpp
+)
+target_include_directories(at3_standalone PRIVATE third_party/at3_standalone/rfom_shim PUBLIC third_party/at3_standalone)
+if(MSVC)
+  target_compile_options(at3_standalone PRIVATE /w)  # upstream code, built as is
+endif()
+
 # --- third-party: SDL3 (controllers, third_party/SDL3/README.rfom.md) ---------
 # Only the gamepad side: joystick + gamepad + HIDAPI (DualSense / DualShock 4) + events.
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
@@ -132,7 +149,7 @@ add_library(rfom_runtime STATIC
   runtime/src/audio_out_wasapi.cpp
 )
 target_include_directories(rfom_runtime PUBLIC runtime/include)
-target_link_libraries(rfom_runtime PRIVATE liba52 SDL3::SDL3-static)
+target_link_libraries(rfom_runtime PRIVATE liba52 at3_standalone SDL3::SDL3-static)
 rfom_spu_strict_fp(runtime/src/spu_interpreter.cpp)  # same float semantics as the recompiled code
 rfom_spu_strict_fp(runtime/src/spu_native_hs.cpp)   # native SPU kernels: the same float helpers as the recompiled code
 rfom_spu_strict_fp(runtime/src/spu_xfix.cpp)        # the float helpers' out-of-line fix-ups

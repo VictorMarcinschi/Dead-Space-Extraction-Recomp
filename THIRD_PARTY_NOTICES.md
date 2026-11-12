@@ -10,6 +10,7 @@ in the repository, and the tools the project is built and developed with, with t
 | **SDL 3.4.18** (Simple DirectMedia Layer), © Sam Lantinga and contributors | `third_party/SDL3/` | controller input (gamepad API, hot-plug, rumble, motion) | zlib, `third_party/SDL3/LICENSE.txt` |
 | **HIDAPI** (inside SDL), © Alan Ott, Signal 11 Software and contributors | `third_party/SDL3/src/hidapi/` | USB / Bluetooth HID controllers | used under its BSD-style license option, `third_party/SDL3/src/hidapi/LICENSE-bsd.txt` (also offered under GPL-3.0 and the original HIDAPI license) |
 | **liba52 0.7.4** (a52dec), © Aaron Holtzman and Michel Lespinasse | `third_party/liba52/` | AC3 audio decoding for cellAdec | **GPL-2.0-or-later**, `third_party/liba52/COPYING` |
+| **FFmpeg's ATRAC3 / ATRAC3plus decoders** (libavcodec), © Maxim Poliakovski and the FFmpeg developers, as the standalone extraction `at3_standalone` made by the PPSSPP project | `third_party/at3_standalone/` | ATRAC3plus sound of the game's movies (cellSail) | **LGPL-2.1-or-later**, stated in each source file's header; license text: <https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt> |
 
 Each folder has a `README.rfom.md` with the exact release, download and SHA-256 it was taken from and what was
 changed (nothing in the library code).

@@ -48,8 +48,9 @@ Chapter 1, "Worlds Apart": the dig site, with the aiming reticle.
 - **Saves.** The game creates a profile, writes its save (`NPEB00347-AUTO<n>`) into `userdata\` and loads it
   again on the next start.
 - **Movies are skipped by default.** The game's movie player (cellSail) is answered with empty sessions, so the
-  logo movie ends at once and the front end comes up. `RFOM_SAIL_PLAY=1` plays the movies' picture (H.264
-  through the decoder that ships with Windows); their ATRAC3plus sound is not decoded yet, so they are silent.
+  logo movie ends at once and the front end comes up. `RFOM_SAIL_PLAY=1` plays them: H.264 picture through
+  the decoder that ships with Windows, ATRAC3plus sound through FFmpeg's decoder. Off by default until it has
+  been watched in a window.
 - **PlayStation Move and the PlayStation Eye** report "not connected"; the game is meant to be played with a
   controller (and later a mouse for aiming).
 - **One small game patch,** documented and switchable: the boot-time `VALID.EDAT` self-check counts as passed,
@@ -125,7 +126,7 @@ been tested.
   controller without a motion sensor, hold a stick click.
 - **Some draws are still skipped in the level** (a few per second): effects that read the depth buffer while it
   is being written.
-- **Movies are skipped** unless `RFOM_SAIL_PLAY=1` is set, and silent when played (see above).
+- **Movies are skipped** unless `RFOM_SAIL_PLAY=1` is set (see above); playback is checked in automated runs only.
 - **System dialogs have no window yet**: their text goes to the log and they are answered automatically.
 - Only NPEB00347 version 01.00 is supported: the recompiled code and the game patch addresses are made for that
   executable.
@@ -148,7 +149,7 @@ and `BOOT_NPEB00347.md` (every boot step, the cause and the fix, in order).
 | `tools/ghidra/`, `tools/elf/` | analysis scripts for Ghidra and single-file Java ELF tools |
 | `tools/autoplay/` | an automated test bot (optional) |
 | `tests/` | recompiler, SPU, RSX and disc tests |
-| `third_party/` | SDL3 and liba52 (see `THIRD_PARTY_NOTICES.md`) |
+| `third_party/` | SDL3, liba52 and the ATRAC3plus decoder (see `THIRD_PARTY_NOTICES.md`) |
 | `docs/` | discovery and boot notes, design notes, screenshots |
 | `gamedata/` | your files (git-ignored, never committed) |
 
@@ -169,4 +170,4 @@ and `BOOT_NPEB00347.md` (every boot step, the cause and the fix, in order).
   the built executable, `generated*/` or anything in `gamedata/`.
 - The project's own source code is under the [MIT license](LICENSE). Third-party code keeps its own licenses;
   see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (note that liba52 is GPL-2.0-or-later, which covers any
-  executable built with it).
+  executable built with it; the ATRAC3plus decoder is LGPL-2.1-or-later).

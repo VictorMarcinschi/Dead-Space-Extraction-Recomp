@@ -327,3 +327,25 @@ dropped (92 of 342); pictures now take the earliest outstanding time (3 dropped)
 Checked headless (dse_movie03): the logo movie plays for its 11 s at 60 flips/s, 339 of 342 frames shown, then
 the front end comes up as before. **Not done: sound (no ATRAC3plus decoder in the project), A/V sync calls,
 `OUTRO.PAM` was not reached in a test, and nobody has watched it in a window yet.**
+
+## 2026-11-12 (later): movie sound (dse_movie04)
+
+**Decoder.** FFmpeg's ATRAC3plus decoder in the standalone form the PPSSPP project extracted
+(`third_party/at3_standalone`, LGPL-2.1-or-later). Its three PPSSPP
+dependencies are replaced by stand-ins in `rfom_shim/` (config header, aligned allocation, log function);
+the decoder sources are unchanged.
+
+**Stream.** Private stream 1: each PES payload starts with a 4-byte sub-stream header; the rest is a run of
+frames, each behind an 8-byte header (`0F D0`, 3 bits rate, 3 bits channel configuration, 10 bits
+(bytes / 8 - 1), 4 more bytes). Both movies: stereo, 688-byte frames, 2048 samples a frame at 48 kHz.
+
+**Player.** The worker decodes the sound in the same pass into one interleaved stereo buffer.
+`cellSailSoundAdapterGetFrame(adapter, samples, info)` (the game's mixer callback, 256 samples a block) returns
+the next block as big-endian floats in a guest buffer of ours, read from where the movie's clock is: more than
+0.15 s behind it jumps, more than 0.15 s ahead it waits. `GetFormat` reports 2 channels at 48 kHz. The
+video queue went from 6 to 24 frames so the worker reaches the sound of a moment before it is due.
+
+Checked headless (dse_movie04): 270 sound frames decoded, 2,141 blocks (11.4 s) handed to the game with no
+jump, decoded peak 1.14, mixer output peak 0.77 while the movie ran; 340 of 342 pictures shown. **Nobody has
+heard it yet**: level, channel order and sync still need a listening test. The decoder's start-up delay
+is not compensated.

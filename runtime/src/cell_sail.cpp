@@ -22,9 +22,11 @@
 // guest memory is left untouched except for futures: {u32 set, s32 result} at the future's address.
 #include "modules.hpp"
 #include "media_decode.hpp"
+#include <at3_decoders.h>  // third_party/at3_standalone: FFmpeg's ATRAC3plus decoder
 #include <rfom/lv2.hpp>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
@@ -61,7 +63,8 @@ constexpr u32 CELL_SAIL_STREAM_PAMF = 0;
 // buffers the game's allocation callback provided (it draws them as three textures: Y, U, V). The clock is
 // the host's, started with the first frame and stopped by SetPaused. When the last frame's time has passed,
 // the same GetFrame call sends SESSION_FINISHED.
-// **The sound stream (ATRAC3plus, private stream 1) is not decoded: movies are silent.**
+// The sound stream (ATRAC3plus, private stream 1) is decoded on the same thread with FFmpeg's decoder
+// (third_party/at3_standalone) and handed to the game through cellSailSoundAdapterGetFrame, following the same clock.
 struct Frame {
     s64 pts = 0;  // 90 kHz
     std::vector<u8> yuv;  // width * height Y, then U and V at half size
@@ -73,7 +76,14 @@ struct Movie {
     std::deque<Frame> queue;
     bool eof = false, stop = false, failed = false;
     u32 width = 0, height = 0;
+    // Sound: the whole decoded track, interleaved stereo at 48 kHz (a 41 s movie is 16 MB), appended by the
+    // worker; audio_pts is the time of its first sample (-1: none yet / no sound stream).
+    std::vector<float> pcm;
+    s64 audio_pts = -1;
     // (guest thread only, under g_mutex)
+    size_t pcm_read = 0;  // frames handed to the game
+    u32 sound_tag = 0, sound_blocks = 0, sound_jumps = 0;
+    float sound_peak = 0.0f;
     bool started = false, paused = false, finished = false;
     std::chrono::steady_clock::time_point t0, paused_at;
     s64 first_pts = 0, shown_pts = 0, last_pts = 0;
@@ -85,7 +95,7 @@ struct Movie {
         if (worker.joinable()) worker.join();
     }
 };
-constexpr size_t kQueueMax = 6;
+constexpr size_t kQueueMax = 24;  // 0.8 s ahead (33 MB): the sound of a moment sits up to half a second later in the file
 constexpr s64 kFrameTicks = 3003;  // one frame at 29.97 Hz, the fallback where a PES packet carries no time
 
 struct Player {
@@ -94,8 +104,12 @@ struct Player {
     u32 descriptors = 0;
     std::string uri;
     u32 graphics = 0;  // the CellSailGraphicsAdapter set with cellSailPlayerSetGraphicsAdapter
+    u32 sound = 0;     // the CellSailSoundAdapter set with cellSailPlayerSetSoundAdapter
     std::shared_ptr<Movie> movie;
 };
+std::map<u32, u32> g_sound;  // CellSailSoundAdapter -> player
+u32 g_sound_buffer = 0;      // guest memory for the samples handed to the game (kSoundBufferFrames stereo frames)
+constexpr u32 kSoundBufferFrames = 4096;
 struct GraphicsAdapter {
     u32 funcs = 0, arg = 0;  // CellSailGraphicsAdapterFuncs {makeup, cleanup, format changed, alloc, free}, its argument
     u32 player = 0;
@@ -182,6 +196,41 @@ void movie_worker(std::shared_ptr<Movie> mv, std::filesystem::path path, std::st
             if (flush && es.size() < 5) return true;
         }
     };
+    // Sound: private stream 1. Each PES payload starts with a 4-byte sub-stream header; the rest is a run of
+    // ATRAC3plus frames, each behind an 8-byte header (0F D0, then 3 bits rate, 3 bits channel configuration and
+    // 10 bits (frame bytes / 8 - 1), then 4 bytes). Frames cross packet borders. One frame is 2048 samples.
+    std::vector<u8> aes;
+    ATRAC3PContext* at3 = nullptr;
+    bool audio_off = false;
+    u32 audio_frames = 0;
+    std::vector<float> ch0(2048), ch1(2048), inter(4096);
+    auto audio = [&] {
+        size_t pos = 0;
+        while (aes.size() - pos >= 8) {
+            if (aes[pos] != 0x0F || aes[pos + 1] != 0xD0) { pos++; continue; }
+            const u32 cfg = (aes[pos + 2] >> 2) & 7, size = ((u32(aes[pos + 2] & 3) << 8 | aes[pos + 3]) + 1) * 8;
+            if (aes.size() - pos < 8 + size_t(size)) break;
+            if (!at3 && !audio_off) {
+                int align = int(size);
+                if (cfg != 1 && cfg != 2) { audio_off = true; log(Log::Warn, "sail: \"%s\": sound has channel configuration %u (only mono and stereo are decoded): silent", name.c_str(), cfg); }
+                else if (!(at3 = atrac3p_alloc(int(cfg), &align))) { audio_off = true; log(Log::Warn, "sail: \"%s\": the ATRAC3plus decoder did not start: silent", name.c_str()); }
+                else log(Log::Info, "sail: \"%s\": ATRAC3plus sound, %u channel(s), %u-byte frames", name.c_str(), cfg, size);
+            }
+            if (at3) {
+                float* out[2] = {ch0.data(), ch1.data()};
+                int n = 0;
+                const int r = atrac3p_decode_frame(at3, out, &n, &aes[pos + 8], int(size));
+                if (r < 0 || n != 2048) std::fill(inter.begin(), inter.end(), 0.0f);  // a bad frame is 2048 samples of silence
+                else for (int k = 0; k < 2048; k++) { inter[2 * k] = ch0[k]; inter[2 * k + 1] = cfg == 1 ? ch0[k] : ch1[k]; }
+                std::lock_guard<std::mutex> lk(mv->m);
+                mv->pcm.insert(mv->pcm.end(), inter.begin(), inter.end());
+                audio_frames++;
+            }
+            pos += 8 + size;
+        }
+        aes.erase(aes.begin(), aes.begin() + pos);
+    };
+    struct At3Free { ATRAC3PContext*& c; ~At3Free() { if (c) atrac3p_free(c); } } at3_free{at3};
     std::vector<u8> pack(2048);
     for (u64 at = 0; at < data_size; at += 2048) {
         { std::lock_guard<std::mutex> lk(mv->m); if (mv->stop) return; }
@@ -199,6 +248,18 @@ void movie_worker(std::shared_ptr<Movie> mv, std::filesystem::path path, std::st
                     marks.emplace_back(es.size(), pts);
                 }
                 if (3 + hl <= len) es.insert(es.end(), &pack[q + 9 + hl], &pack[q + 6 + len]);
+            } else if (id == 0xBD && len >= 3 && !audio_off) {
+                const u32 hl = pack[q + 8];
+                if (3 + hl + 4 <= len && (pack[q + 9 + hl] & 0xF0) == 0x00) {
+                    if ((pack[q + 7] & 0x80) && hl >= 5) {
+                        const u8* p = &pack[q + 9];
+                        const s64 pts = (s64(p[0] & 0x0E) << 29) | (s64(p[1]) << 22) | (s64(p[2] & 0xFE) << 14) | (s64(p[3]) << 7) | (p[4] >> 1);
+                        std::lock_guard<std::mutex> lk(mv->m);
+                        if (mv->audio_pts < 0) mv->audio_pts = pts;
+                    }
+                    aes.insert(aes.end(), &pack[q + 9 + hl + 4], &pack[q + 6 + len]);
+                    audio();
+                }
             }
             q += 6 + len;
         }
@@ -207,7 +268,7 @@ void movie_worker(std::shared_ptr<Movie> mv, std::filesystem::path path, std::st
     if (!emit(true)) return;
     dec->drain(pics);
     if (!push(pics)) return;
-    log(Log::Info, "sail: \"%s\": %u access units, %u pictures decoded", name.c_str(), aus, pictures);
+    log(Log::Info, "sail: \"%s\": %u access units, %u pictures, %u sound frames decoded", name.c_str(), aus, pictures, audio_frames);
     std::lock_guard<std::mutex> lk(mv->m);
     mv->eof = true;
 }
@@ -249,7 +310,7 @@ void cellSailPlayerInitialize(PPUContext& ctx, u8*) {
         g_players[player] = Player{u32(ctx.r[6]), u32(ctx.r[7])};
     }
     log(Log::Info, "cellSailPlayerInitialize(%08X): handler %08X arg %08X (%s)", player, u32(ctx.r[6]), u32(ctx.r[7]),
-        sail_play() ? "RFOM_SAIL_PLAY=1: movies play, picture only" : "movies are skipped; RFOM_SAIL_PLAY=1 plays their picture");
+        sail_play() ? "RFOM_SAIL_PLAY=1: movies play" : "movies are skipped; RFOM_SAIL_PLAY=1 plays them");
     ctx.r[3] = CELL_OK;
 }
 void cellSailPlayerFinalize(PPUContext& ctx, u8*) {
@@ -364,7 +425,7 @@ void cellSailPlayerStart(PPUContext& ctx, u8* base) {
         auto it = g_players.find(player);
         if (it != g_players.end()) it->second.movie = mv;
     }
-    if (mv) log(Log::Info, "cellSailPlayerStart(%08X): \"%s\" plays (picture only: its ATRAC3plus sound is not decoded), %u frame buffers", player,
+    if (mv) log(Log::Info, "cellSailPlayerStart(%08X): \"%s\" plays, %u frame buffers", player,
                 uri.c_str(), mv->buffer_count);
     else log(Log::Info, "cellSailPlayerStart(%08X): \"%s\" ends at once (%s)", player, uri.c_str(), sail_play() ? "see above" : "RFOM_SAIL_PLAY=1 plays the picture");
     notify(ctx, player, kEvCallCompleted, kCallStart, 0, user);
@@ -440,9 +501,62 @@ void cellSailDescriptorCreateDatabase(PPUContext& ctx, u8* base) {
 void sail_unsupported(PPUContext& ctx, u8*) { ctx.r[3] = CELL_SAIL_ERROR_UNSUPPORTED_STREAM; }
 
 // Adapters: cellSail{Sound,Graphics}AdapterGetFrame(adapter, [samples,] Cell...FrameInfo* {pBuffer, sessionId,
-// tag, status, u64 pts}): no frame.
+// tag, status, u64 pts}). Sound (the game's mixer callback asks for a block of samples at a time): the next
+// `samples` stereo frames of the decoded track as big-endian floats, taken from where the movie's clock is.
+// The read position follows the clock: more than 0.15 s behind it jumps forward, more than 0.15 s ahead
+// it waits (no buffer = the game adds nothing to the mixer for this block).
 void sound_get_frame(PPUContext& ctx, u8* base) {
-    if (u32 info = u32(ctx.r[5])) std::memset(base + info, 0, 24);
+    const u32 adapter = u32(ctx.r[3]), samples = u32(ctx.r[4]), info = u32(ctx.r[5]);
+    if (info) std::memset(base + info, 0, 24);
+    ctx.r[3] = CELL_OK;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    auto s = g_sound.find(adapter);
+    auto it = s == g_sound.end() ? g_players.end() : g_players.find(s->second);
+    if (!info || !samples || samples > kSoundBufferFrames || it == g_players.end() || !it->second.movie) return;
+    Movie& mv = *it->second.movie;
+    if (!mv.started || mv.paused || mv.finished) return;
+    if (!g_sound_buffer) g_sound_buffer = mem::alloc(kSoundBufferFrames * 8, 16);
+    const s64 clock = mv.first_pts + std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - mv.t0).count() * 9 / 100;
+    std::lock_guard<std::mutex> ql(mv.m);
+    if (mv.audio_pts < 0) return;
+    const s64 target = (clock - mv.audio_pts) * 48000 / 90000;
+    if (target < 0) return;
+    const s64 slack = 7200;
+    if (s64(mv.pcm_read) + slack < target) { mv.pcm_read = size_t(target); mv.sound_jumps++; }
+    else if (s64(mv.pcm_read) > target + slack) return;
+    const size_t have = mv.pcm.size() / 2;
+    if (mv.pcm_read >= have || (have - mv.pcm_read < samples && !mv.eof)) return;
+    const size_t n = std::min<size_t>(samples, have - mv.pcm_read);
+    for (size_t k = 0; k < size_t(samples) * 2; k++) {
+        u32 bits = 0;
+        if (k < n * 2) { std::memcpy(&bits, &mv.pcm[mv.pcm_read * 2 + k], 4); mv.sound_peak = std::max(mv.sound_peak, std::fabs(mv.pcm[mv.pcm_read * 2 + k])); }
+        st32(base, g_sound_buffer + u32(k) * 4, bits);
+    }
+    st32(base, info, g_sound_buffer);
+    st32(base, info + 4, 1);  // session
+    st32(base, info + 8, ++mv.sound_tag);
+    st64(base, info + 16, u64(mv.audio_pts + s64(mv.pcm_read) * 90000 / 48000));
+    mv.pcm_read += n;
+    mv.sound_blocks++;
+}
+// cellSailSoundAdapterGetFormat(adapter, CellSailAudioFormat* {s8 coding, chNum, sampleNum; s32 fs, chLayout; ...}):
+// float samples, stereo, 48 kHz (the game reads the channel count and the rate).
+void sound_get_format(PPUContext& ctx, u8* base) {
+    const u32 out = u32(ctx.r[4]);
+    if (!out) { ctx.r[3] = CELL_SAIL_ERROR_INVALID_ARG; return; }
+    std::memset(base + out, 0, 12);
+    base[out + 1] = 2;
+    st32(base, out + 4, 48000);
+    ctx.r[3] = CELL_OK;
+}
+// cellSailPlayerSetSoundAdapter(player, index, adapter)
+void cellSailPlayerSetSoundAdapter(PPUContext& ctx, u8*) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    auto it = g_players.find(u32(ctx.r[3]));
+    if (it != g_players.end()) {
+        it->second.sound = u32(ctx.r[5]);
+        g_sound[u32(ctx.r[5])] = u32(ctx.r[3]);
+    }
     ctx.r[3] = CELL_OK;
 }
 // CellSailGraphicsFrameInfo {u32 pBuffer, u32 sessionId, u32 tag, s32 status, u64 pts}. With a movie playing:
@@ -501,7 +615,7 @@ void graphics_get_frame(PPUContext& ctx, u8* base) {
             st32(base, info + 8, mv.tag);
             st64(base, info + 16, u64(mv.shown_pts));
         }
-        if (drained) { mv.finished = finish = true; log(Log::Info, "sail: movie finished: %u frames shown, %u dropped", mv.frames_shown, mv.frames_dropped); }
+        if (drained) { mv.finished = finish = true; log(Log::Info, "sail: movie finished: %u frames shown, %u dropped; sound: %u blocks handed to the game (%.1f s), peak %.3f, %u jumps", mv.frames_shown, mv.frames_dropped, mv.sound_blocks, double(mv.pcm_read) / 48000.0, mv.sound_peak, mv.sound_jumps); }
     }
     if (finish) {
         notify(ctx, player, kEvSessionFinished, 0, 0, 0);
@@ -536,7 +650,6 @@ void pts_to_time(PPUContext& ctx, u8* base) {
     ctx.r[3] = CELL_OK;
 }
 // cellSail*AdapterGetFormat(adapter, format*): only called for a frame; nothing to report.
-void adapter_invalid_state(PPUContext& ctx, u8*) { ctx.r[3] = CELL_SAIL_ERROR_INVALID_STATE; }
 
 // Futures: {u32 set, s32 result} in the guest's CellSailFuture.
 void cellSailFutureInitialize(PPUContext& ctx, u8* base) {
@@ -589,7 +702,8 @@ void register_cell_sail() {
     register_import(m, "cellSailGraphicsAdapterGetFrame", graphics_get_frame);
     register_import(m, "cellSailSoundAdapterPtsToTimePosition", pts_to_time);
     register_import(m, "cellSailGraphicsAdapterPtsToTimePosition", pts_to_time);
-    register_import(m, "cellSailSoundAdapterGetFormat", adapter_invalid_state);
+    register_import(m, "cellSailSoundAdapterGetFormat", sound_get_format);
+    register_import(m, "cellSailPlayerSetSoundAdapter", cellSailPlayerSetSoundAdapter);
     register_import(m, "cellSailGraphicsAdapterGetFormat", graphics_get_format);
     register_import(m, "cellSailPlayerSetPaused", cellSailPlayerSetPaused);
     register_import(m, "cellSailPlayerSetGraphicsAdapter", cellSailPlayerSetGraphicsAdapter);
@@ -599,7 +713,7 @@ void register_cell_sail() {
     register_import(m, "cellSailFutureFinalize", sail_ok);
     register_import(m, "cellSailFutureSet", cellSailFutureSet);
     register_import(m, "cellSailFutureGet", cellSailFutureGet);
-    for (const char* n : {"cellSailMemAllocatorInitialize", "cellSailPlayerSetSoundAdapter",
+    for (const char* n : {"cellSailMemAllocatorInitialize",
                           "cellSailSoundAdapterInitialize", "cellSailSoundAdapterFinalize",
                           "cellSailSoundAdapterUpdateAvSync",
                           "cellSailGraphicsAdapterSetPreferredFormat", "cellSailGraphicsAdapterUpdateAvSync",
