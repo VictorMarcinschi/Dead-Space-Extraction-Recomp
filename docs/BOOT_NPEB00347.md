@@ -302,3 +302,28 @@ a level is loading.
 resumes, Esc pauses again, a left click on Quit To Main Menu opens the confirmation box. The shake key's
 on / off is logged; **its effect on a shake prompt has not been seen** (no prompt reached in a test run), and
 nothing of this round has been tried in a window.
+
+## 2026-11-12: movie pictures play (dse_movie01 .. 03, opt-in)
+
+**The files.** `VG.PAM` (logo, 11.3 s) and `OUTRO.PAM` (40.8 s) are PAMF 0041: a 2048-byte header, then an MPEG-2
+program stream in 2048-byte packs. Video is PES stream 0xE0, H.264 High 4.1 at 1280x720 and 29.97 Hz with access
+unit delimiters; sound is private stream 1 (0xBD, sub-stream 0), **ATRAC3plus**.
+
+**How the game takes frames** (`gamedata\decomp\sail2.c`, `sail5.c`): it allocates three 0x151800-byte buffers
+(1280 x 720 x 1.5) and hands them to the library through the graphics adapter's allocation callback
+(`sub_004772FC`: `alloc(arg, size, count, u8** frames)` returns 3). Once per flip `sub_00478DAC` calls
+`cellSailGraphicsAdapterGetFrame`; on a new session it reads the format (width, height, pitch, aspect ratio
+at +0x11) and draws the buffer as three textures (Y, then U and V at half size). The sound adapter is polled
+from the mixer callback (`sub_00478858`) and wants 48 kHz float samples in 2, 6 or 8 channels.
+
+**`cell_sail.cpp`, `RFOM_SAIL_PLAY=1`** (off by default): a worker thread demuxes the file, splits the video
+stream at the delimiters and decodes it with the engine's H.264 decoder into a queue of six planar frames.
+GetFrame hands out the frame due on the movie's clock (the host's, started with the first frame, stopped by
+`cellSailPlayerSetPaused`) in the next of the game's buffers, and sends SESSION_FINISHED once the last frame's
+time has passed. Two things found on the way: the URI is `x-cell-fs:////dev_hdd0/...` (scheme stripped), and
+the decoder's picture times follow input order, so with B pictures a quarter of the frames looked late and were
+dropped (92 of 342); pictures now take the earliest outstanding time (3 dropped).
+
+Checked headless (dse_movie03): the logo movie plays for its 11 s at 60 flips/s, 339 of 342 frames shown, then
+the front end comes up as before. **Not done: sound (no ATRAC3plus decoder in the project), A/V sync calls,
+`OUTRO.PAM` was not reached in a test, and nobody has watched it in a window yet.**
