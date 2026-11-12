@@ -12,8 +12,8 @@ on your machine.
 **Target:** NPEB00347 (Europe, app version 01.00), the PS3 release that came with the Dead Space 2 Limited
 Edition (disc BLES01040, "Bonus Content").
 
-**Status: work in progress, not ready to play.** The game boots through its menus, creates and loads a save, and
-runs the first chapter in automated test runs; it has not been played by hand yet. See
+**Status: work in progress.** The game boots through its menus, creates and loads a save, and the first chapter
+has been played by hand with keyboard and mouse at 60 frames per second; nothing beyond it has been tested. See
 [Status and known issues](#status-and-known-issues).
 
 ## Screenshots
@@ -31,8 +31,7 @@ The difficulty menu, with the game's on-screen pointer on CONTINUE.
 
 ![Chapter 1](docs/screenshots/chapter1_gameplay.jpg)
 
-Chapter 1, "Worlds Apart": the dig site, with the aiming reticle. The level runs at the game's own 30 frames
-per second.
+Chapter 1, "Worlds Apart": the dig site, with the aiming reticle.
 
 ## What works so far
 
@@ -44,8 +43,8 @@ per second.
   stream, cellFs with the game's HDD-game layout (`/dev_hdd0/game/NPEB00347`), libmixer audio, cellPad,
   message dialogs and save data are reimplemented for Windows.
 - **Rendering.** The game draws through Sony's PSGL; its RSX commands are translated to Direct3D 12. The menus
-  render at a steady 60 flips per second and the first chapter at the game's 30, with 1,300 to 2,000 draws per
-  frame.
+  and the first chapter render at a steady 60 flips per second, with 1,300 to 2,800 draws per frame in the
+  level. The console runs levels at 30; `RFOM_DSE_FPS=30` keeps that.
 - **Saves.** The game creates a profile, writes its save (`NPEB00347-AUTO<n>`) into `userdata\` and loads it
   again on the next start.
 - **Movies are skipped, not played.** The game's movie player (cellSail) is answered with empty sessions, so the
@@ -114,10 +113,11 @@ movie player's events), `RFOM_PAD_SCRIPT=30:start,40:cross` (press buttons at gi
 
 ## Status and known issues
 
-It is an early port. Automated runs reach gameplay in the first chapter; nothing beyond that has been tested, and
-nobody has played it by hand yet.
+It is an early port. The first chapter has been played by hand with keyboard and mouse; nothing beyond that has
+been tested.
 
-- **Controls are new and lightly tested.** A controller works as on the console (left stick moves the reticule,
+- **Controls are new and lightly tested; a controller has not been tried by hand yet.** A controller is meant
+  to work as on the console (left stick moves the reticule,
   R1 fires). With keyboard and mouse the mouse moves the reticule and the left button fires; the full list is
   written to `userdata\keybindings.txt` on first start and can be edited there. In the pause menu the left button
   confirms and Esc resumes (or goes back a page). Hold X where the game asks you to shake the controller; on a
@@ -129,7 +129,7 @@ nobody has played it by hand yet.
 - Only NPEB00347 version 01.00 is supported: the recompiled code and the game patch addresses are made for that
   executable.
 - Windows only.
-- The picture has not been compared with footage of the console version yet.
+- The picture has been compared with footage of the console version in one scene only.
 
 The engineering notes are in `docs/`: `DISCOVERY_NPEB00347.md` (what the game's files and executable contain)
 and `BOOT_NPEB00347.md` (every boot step, the cause and the fix, in order).
