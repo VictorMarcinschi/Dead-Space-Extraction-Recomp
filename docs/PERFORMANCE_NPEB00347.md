@@ -10,7 +10,7 @@ log, then gameplay). Logs: `userdata_perf\dse_perfNN.err.log`, per-flip data `ds
 
 | Symptom | Cause | Fix | Before -> after |
 |---|---|---|---|
-| A 33 ms frame every 14 to 30 frames in a level (2 to 4 stutters a second) | The engine's adaptive frame-rate governor stayed at 56-58 fps in levels, where the game wants 30 | The governor is clamped to the game's own ceiling at each flip | 33-70 long frames per 1,000 -> 0 |
+| A 33 ms frame every 14 to 30 frames in a level (2 to 4 stutters a second) | The engine's adaptive frame-rate governor stayed at 56-58 fps in levels, where the game wants 30 | The governor is clamped to its ceiling at each flip; the ceiling is 60 in levels (30 with `RFOM_DSE_FPS=30`) | 33-70 long frames per 1,000 -> 0 |
 | A burst of 50 ms frames every 16.7 s at 30 fps | The game's 30.000 fps deadline drifts against two 59.94 Hz vblanks | The runtime's vblank timer follows the game's frame period | 98 off-beat frames of 6,656 in the level -> 2 of 6,626 |
 | Crackle (gaps of silence inside sound) when the PC is busy | The game's sound threads ran at ordinary host priority and came late | Guest threads of priority 200 or better, and the SPU workers they use, run at a raised host priority | 330-430 empty blocks per 10 s under load -> 0 |
 | 280 log lines a second | Three lines per taskset the sound thread creates every 10 ms | Rate-limited | - |
@@ -48,9 +48,10 @@ three periods, anything in between on a busy PC (one earlier run drifted from 58
 That explains why the same level ran at "56" in one run and "30" in the next.
 
 **Fix (`cell_gcm_sys.cpp`, `dse_frame_rate`, checked by the code words of `sub_00489F34`):** at each flip, an
-`fps` above the ceiling is set to the ceiling. A level runs at the game's 30 from its first frame.
-- `RFOM_DSE_FPS=60` (opt-in): the ceiling stays 60 in a level. The time step follows the governor, so game
-  speed is unchanged.
+`fps` above the ceiling is set to the ceiling, and the ceiling itself stays at 60 in a level.
+- Default: **60 in levels**. The time step follows the governor, so game speed is unchanged. The governor
+  still works as the game wrote it: a late frame lowers `fps` by one, good frames bring it back to 60.
+- `RFOM_DSE_FPS=30`: the game's own ceiling is kept, a level runs at the console's 30 from its first frame.
 - `RFOM_DSE_FPS=0`: the governor is left alone (the old behaviour).
 
 ## The vblank lock
@@ -71,8 +72,18 @@ this title, `RFOM_VBLANK_LOCK=0` off (`=1` turns it on for any title). The log p
 | 01 before (governor happened to be at 30) | 6,656 | 56 | 6,558 | 42 |
 | 02 before (governor at 58) | 13,261 | 12,818 | 443 | 0 |
 | 04 before (governor at 56) | 11,131 | 10,348 | 783 | 0 |
-| 05 after, default (30 in levels) | 6,626 | 1 | 6,624 | 1 |
-| 06 after, `RFOM_DSE_FPS=60` | 13,741 | 13,738 | 3 | 0 |
+| 05 after, 30 in levels (now `RFOM_DSE_FPS=30`) | 6,626 | 1 | 6,624 | 1 |
+| 06 after, 60 in levels (now the default) | 13,741 | 13,738 | 3 | 0 |
+| 14 after, 60 as the default, **PC not quiet** (see below) | 8,731 | 3,875 | 4,816 | 40 of 40 ms and more |
+
+Run 14 is the check of the new default, and something else was using the PC during it (34 hitch lines against
+3 in runs 06 and 12, 19 of them in the menus). It shows what the 60 default does when a level frame does not
+fit into 16.7 ms: the first 2,440 level frames ran at 60 (2 long ones); then two frames of 80 and 87 ms came,
+the governor went to its floor (more than three periods late) and stayed between 30 and 38 fps for the
+remaining 110 s, 554 to 993 frames of every 1,000 at 33 ms and the rest at 16.7 ms. A frame counts as late when
+update, render and the flip's wait for the vblank take longer than one period, so with frames near 17 ms the
+governor cannot climb back, and a rate between 30 and 60 is uneven on a 60 Hz vblank. A quiet-PC repeat of the
+default is still owed; `RFOM_DSE_FPS=30` is the steady choice on a busy PC.
 
 In run 01 the off-beat frames (56 short, 42 long) are the bursts at the vblank crossing; in runs 02 and 04 the
 long frames are the regular beat of the governor's period.
@@ -116,8 +127,8 @@ and the clock only lost time. `RFOM_AUDIO_LOG=1` logs each dropout with its time
 
 ## What is left
 
-- **To confirm by ear and eye (visible run):** that the crackle is gone while other programs load the PC; that a
-  level at a steady 30 looks right, and how `RFOM_DSE_FPS=60` feels (pointer, cutscene timing, sound sync). The
+- **To confirm by ear and eye (visible run):** that the crackle is gone while other programs load the PC; how a
+  level at 60 feels (pointer, cutscene timing, sound sync) and that `RFOM_DSE_FPS=30` is a steady 30. The
   runs here were headless: frame pacing in a window also depends on the display's refresh rate, which the vblank
   lock does not know about.
 - The level load is still one long frame (130 ms quiet, up to 440 ms on a busy PC): file reads and uploads on
@@ -129,5 +140,6 @@ and the clock only lost time. `RFOM_AUDIO_LOG=1` logs each dropout with its time
   not exist yet.
 - "Sampling the bound depth surface while writing it" still skips 35 to 110 draws per 150 frames in the level:
   a picture gap, not a performance one.
-- 60 fps in levels is opt-in until it has been played; it held 60.0 in the first chapter's opening on a quiet PC
-  (frames need 10 to 11 ms there), heavier scenes are untested.
+- 60 fps in levels is the default but has not been played yet; it held 60.0 in the first chapter's opening on a
+  quiet PC (frames need 10 to 11 ms there), heavier scenes are untested. Where a scene cannot hold 60 the
+  governor settles between 30 and 60 and the stutter described above returns there: `RFOM_DSE_FPS=30`.

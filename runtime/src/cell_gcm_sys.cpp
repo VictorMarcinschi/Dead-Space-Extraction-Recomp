@@ -657,8 +657,9 @@ void flip_handler_notify();  // cellGcmSetFlipHandler (below)
 // frames being late at 60 to bring fps down. Here they are not late: fps stayed wherever the last late frame
 // left it (56-58 after the menus, 30 after a load hitch, anything in between on a busy PC), and a 57 fps
 // deadline against a 59.94 Hz vblank is a 33 ms frame every half second.
-//  - The governor's fps is clamped to the game's own ceiling at each flip: a level runs at the console's 30.
-//    RFOM_DSE_FPS=60 (opt-in) keeps the ceiling at 60 in a level instead; RFOM_DSE_FPS=0 leaves the governor alone.
+//  - The governor's fps is clamped to its ceiling at each flip, and the ceiling stays at 60 in a level (the
+//    default, the owner's choice 2026-11-12). RFOM_DSE_FPS=30 keeps the game's own ceiling (a level runs at the
+//    console's 30); RFOM_DSE_FPS=0 leaves the governor alone.
 //  - The vblank is locked to the game's deadline (RFOM_VBLANK_LOCK, below): a 30.000 fps deadline against two
 //    59.94 Hz vblanks drifts 33 us a frame, and every 16.7 s it crossed a vblank with a burst of 50 ms frames.
 constexpr u32 kDseGovernor = 0x00489F34, kDseAppPtrToc = 0x00640574, kDseFpsFloor = 0x0064E868, kDseFpsCeiling = 0x0064E86C;
@@ -677,9 +678,9 @@ void dse_frame_rate() {
     if (!is_dse()) return;
     static const int mode = [] {  // -1 leave alone, 0 the game's ceiling, else the ceiling to keep in a level
         const char* e = std::getenv("RFOM_DSE_FPS");
-        if (!e || !*e) return 0;
+        if (!e || !*e) return 60;
         const int v = std::atoi(e);
-        return v == 0 ? -1 : v == 60 ? 60 : 0;
+        return v == 0 ? -1 : v == 30 ? 0 : 60;
     }();
     if (mode < 0) return;
     u8* base = B();
@@ -691,7 +692,7 @@ void dse_frame_rate() {
     const u32 floor = read_be32(base + kDseFpsFloor);
     if (mode == 60 && ceiling == 30) {
         static bool logged = false;
-        if (!logged) log(Log::Info, "RFOM_DSE_FPS=60: the level's frame-rate ceiling stays at 60 (the game sets 30)");
+        if (!logged) log(Log::Info, "frame governor: the level's frame-rate ceiling stays at 60 (the game sets 30; RFOM_DSE_FPS=30 keeps the game's)");
         logged = true;
         write_be32(base + kDseFpsCeiling, 60);
         ceiling = 60;
@@ -699,7 +700,7 @@ void dse_frame_rate() {
     const u32 fps = read_be32(base + app + 0xC0);
     if (ceiling >= 20 && ceiling <= 60 && floor <= ceiling && fps > ceiling && fps <= 60) {
         static u32 logs = 0;
-        if (logs++ < 6) log(Log::Info, "frame governor: %u fps -> the game's ceiling %u (RFOM_DSE_FPS=0 leaves it; =60 keeps 60 in levels)", fps, ceiling);
+        if (logs++ < 6) log(Log::Info, "frame governor: %u fps -> the ceiling %u (RFOM_DSE_FPS=0 leaves it; =30 keeps the game's 30 in levels)", fps, ceiling);
         write_be32(base + app + 0xC0, ceiling);
         g_dse_fps.store(ceiling, std::memory_order_relaxed);
     } else {
