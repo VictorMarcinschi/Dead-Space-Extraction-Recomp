@@ -116,8 +116,8 @@ movie player's events), `RFOM_PAD_SCRIPT=30:start,40:cross` (press buttons at gi
 It is an early port. The first chapter has been played by hand with keyboard and mouse; nothing beyond that has
 been tested.
 
-- **Controls are new and lightly tested; a controller has not been tried by hand yet.** A controller is meant
-  to work as on the console (left stick moves the reticule,
+- **Controls are new and lightly tested** (one session each with keyboard and mouse and with an Xbox
+  controller). A controller works as on the console (left stick moves the reticule,
   R1 fires). With keyboard and mouse the mouse moves the reticule and the left button fires; the full list is
   written to `userdata\keybindings.txt` on first start and can be edited there. In the pause menu the left button
   confirms and Esc resumes (or goes back a page). Hold X where the game asks you to shake the controller; on a
