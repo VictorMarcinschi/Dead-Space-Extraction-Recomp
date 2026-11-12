@@ -648,6 +648,103 @@ void write_feed(const char* path, const std::vector<u32>& px, u32 w, u32 h) {
 
 void flip_handler_notify();  // cellGcmSetFlipHandler (below)
 
+// --- Dead Space Extraction: the engine's frame-rate governor and the vblank it flips on (2026-11-12) ---------
+// EngineX's main loop (sub_00489F34, the adaptive tick chosen by the byte at 0x0064E7CC) spins on the system
+// time until a deadline at app + 0xB8, runs the frame, and adds 1,000,000 / fps to the deadline; fps is at
+// app + 0xC0 and the time step follows it (sub_0039601C). After each frame: later than one period -> fps - 1
+// (not below the floor at 0x0064E868, 30); in time -> fps + 3 up to the ceiling at 0x0064E86C. The game's state
+// handler (sub_000D5C70) sets the ceiling to 60 in the front end and to 30 in a level, and relies on the level's
+// frames being late at 60 to bring fps down. Here they are not late: fps stayed wherever the last late frame
+// left it (56-58 after the menus, 30 after a load hitch, anything in between on a busy PC), and a 57 fps
+// deadline against a 59.94 Hz vblank is a 33 ms frame every half second.
+//  - The governor's fps is clamped to the game's own ceiling at each flip: a level runs at the console's 30.
+//    RFOM_DSE_FPS=60 (opt-in) keeps the ceiling at 60 in a level instead; RFOM_DSE_FPS=0 leaves the governor alone.
+//  - The vblank is locked to the game's deadline (RFOM_VBLANK_LOCK, below): a 30.000 fps deadline against two
+//    59.94 Hz vblanks drifts 33 us a frame, and every 16.7 s it crossed a vblank with a burst of 50 ms frames.
+constexpr u32 kDseGovernor = 0x00489F34, kDseAppPtrToc = 0x00640574, kDseFpsFloor = 0x0064E868, kDseFpsCeiling = 0x0064E86C;
+
+bool is_dse() {  // NPEB00347's EBOOT, by the code words of its adaptive tick
+    static const bool yes = mem::is_committed(kDseGovernor) && mem::is_committed(0x0048A1C4) && mem::is_committed(kDseFpsCeiling) &&
+                            read_be32(B() + kDseGovernor) == 0xF821FF41 && read_be32(B() + kDseGovernor + 4) == 0x7C0802A6 &&
+                            read_be32(B() + kDseGovernor + 8) == 0xFB410090 && read_be32(B() + 0x0048A1C4) == 0x917F00C0 &&
+                            read_be32(B() + kDseAppPtrToc) != 0;
+    return yes;
+}
+
+std::atomic<u32> g_dse_fps{0};  // the governor's fps after the last flip (0: not this title / not running yet)
+
+void dse_frame_rate() {
+    if (!is_dse()) return;
+    static const int mode = [] {  // -1 leave alone, 0 the game's ceiling, else the ceiling to keep in a level
+        const char* e = std::getenv("RFOM_DSE_FPS");
+        if (!e || !*e) return 0;
+        const int v = std::atoi(e);
+        return v == 0 ? -1 : v == 60 ? 60 : 0;
+    }();
+    if (mode < 0) return;
+    u8* base = B();
+    const u32 holder = read_be32(base + kDseAppPtrToc);
+    if (!mem::is_committed(holder)) return;
+    const u32 app = read_be32(base + holder);
+    if (!app || !mem::is_committed(app + 0xC0)) return;
+    u32 ceiling = read_be32(base + kDseFpsCeiling);
+    const u32 floor = read_be32(base + kDseFpsFloor);
+    if (mode == 60 && ceiling == 30) {
+        static bool logged = false;
+        if (!logged) log(Log::Info, "RFOM_DSE_FPS=60: the level's frame-rate ceiling stays at 60 (the game sets 30)");
+        logged = true;
+        write_be32(base + kDseFpsCeiling, 60);
+        ceiling = 60;
+    }
+    const u32 fps = read_be32(base + app + 0xC0);
+    if (ceiling >= 20 && ceiling <= 60 && floor <= ceiling && fps > ceiling && fps <= 60) {
+        static u32 logs = 0;
+        if (logs++ < 6) log(Log::Info, "frame governor: %u fps -> the game's ceiling %u (RFOM_DSE_FPS=0 leaves it; =60 keeps 60 in levels)", fps, ceiling);
+        write_be32(base + app + 0xC0, ceiling);
+        g_dse_fps.store(ceiling, std::memory_order_relaxed);
+    } else {
+        g_dse_fps.store(fps, std::memory_order_relaxed);
+    }
+}
+
+// Vblank lock (RFOM_VBLANK_LOCK=1 / 0; default on for Dead Space Extraction, off elsewhere). The flip waits in
+// the command stream for a label the game's vblank handler writes, so `slack` (how long that wait was) is the
+// frame's margin before its vblank. The vblank timer is a clock of ours: it is slewed by up to 60 us a period
+// (0.36 %: 59.73 .. 60.16 Hz) so that the slack settles at kVblankLockTarget, which makes the vblank follow the
+// game's own frame period (16.667 or 33.333 ms) instead of beating against it. Only frames that waited and came
+// at a regular distance steer it; a late frame, a load or a pause leaves the period alone.
+std::atomic<s32> g_vblank_slew_ns{0};  // added to each vblank period
+constexpr double kVblankLockTargetMs = 6.0;
+
+void vblank_lock(float frame_ms) {
+    static const int on = [] { const char* e = std::getenv("RFOM_VBLANK_LOCK"); return e && *e ? (*e == '0' ? 0 : 1) : -1; }();
+    if (on == 0 || (on < 0 && !is_dse())) return;
+    const double slack_ms = double(rsx::ft::g_acquire_wait_ns) / 1e6;
+    rsx::ft::g_acquire_wait_ns = 0;
+    static double sum = 0, lo = 1e9, hi = 0;
+    static u32 n = 0, steered = 0;
+    s32 slew = 0;
+    if (slack_ms > 0.0 && slack_ms < 17.5 && frame_ms > 15.0f && frame_ms < 36.0f) {
+        // (slack above the target: the frame is ready early, the vblank may come sooner -> shorter periods)
+        const double err_ms = slack_ms - kVblankLockTargetMs;
+        slew = s32(std::clamp(-err_ms * 1e6 * 0.01, -60000.0, 60000.0));
+        steered++;
+        sum += slack_ms;
+        lo = std::min(lo, slack_ms);
+        hi = std::max(hi, slack_ms);
+    }
+    g_vblank_slew_ns.store(slew, std::memory_order_relaxed);
+    if (++n == 600) {
+        static u32 logs = 0;
+        if (steered && (logs++ < 6 || logs % 20 == 0))
+            log(Log::Info, "vblank lock: flip slack %.1f..%.1f ms (mean %.1f, target %.1f) over %u of the last 600 flips; governor %u fps",
+                lo, hi, sum / steered, kVblankLockTargetMs, steered, g_dse_fps.load(std::memory_order_relaxed));
+        n = steered = 0;
+        sum = hi = 0;
+        lo = 1e9;
+    }
+}
+
 void on_flip(rsx::Core& c, u32 buffer) {
     strace::ev('F', nullptr, u32(c.st.flips), buffer);
     g_flip_status.store(0, std::memory_order_release);
@@ -659,6 +756,7 @@ void on_flip(rsx::Core& c, u32 buffer) {
     r2_game_time();
     r3_test_tools();
     apply_fps_target();
+    dse_frame_rate();
     flip_handler_notify();
     DisplayBuffer d;
     {
@@ -839,6 +937,8 @@ void on_flip(rsx::Core& c, u32 buffer) {
     g_event_flip.store(n, std::memory_order_relaxed);
     auto now = Clock::now();
     frame_ms.push_back(std::chrono::duration<float, std::milli>(now - prev_flip).count());
+    const double flip_slack_ms = double(rsx::ft::g_acquire_wait_ns) / 1e6;  // (read before vblank_lock clears it)
+    vblank_lock(frame_ms.back());
     // RFOM_PACING_LOG=<file.csv> (frame pacing, 2026-10-31): one line per flip — flip-to-flip ms,
     // when the FIFO reached the flip relative to the previous flip's end, ms in the renderer's flip
     // (+ live-view write), feed / screenshot readback on this flip, and R3's frame limiter slack
@@ -856,7 +956,7 @@ void on_flip(rsx::Core& c, u32 buffer) {
             std::fprintf(pacing, ",textures,surfaces,upload_mb,inline_pso_ms,jumps,loop_jumps,nops,loop_ms,ab\n");
         }
         static u64 pacing_draws = 0, ft_methods = 0, ft_idle_ns = 0, ft_cycles = 0, ft_textures = 0, ft_surfaces = 0;
-        const double slack = r3_slack ? double(s64(read_be64(B() + 0x012B29B8))) / 79800.0 : -1.0;
+        const double slack = r3_slack ? double(s64(read_be64(B() + 0x012B29B8))) / 79800.0 : flip_slack_ms;  // (else: the flip's wait for its label)
         std::fprintf(pacing, "%llu,%.2f,%.2f,%.2f,%d,%d,%.2f,%llu", (unsigned long long)n, frame_ms.back(),
                      std::chrono::duration<double, std::milli>(t_flip - prev_flip).count(),
                      std::chrono::duration<double, std::milli>(t_flipped - t_flip).count(), want_feed ? 1 : 0, png_shot ? 1 : 0, slack,
@@ -1202,7 +1302,7 @@ void vblank_thread() {
     auto next = Clock::now();
     const auto period = std::chrono::nanoseconds(16683350);  // 59.94 Hz
     for (;;) {
-        next += period;
+        next += period + std::chrono::nanoseconds(g_vblank_slew_ns.load(std::memory_order_relaxed));
         precise_sleep_until(next);
         u32 handler;
         {

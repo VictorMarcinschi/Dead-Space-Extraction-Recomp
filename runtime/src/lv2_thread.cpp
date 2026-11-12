@@ -10,9 +10,43 @@
 #include <mutex>
 #include <thread>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace rfom::lv2 {
 
 namespace {
+
+// Host priority for the guest's audio threads (Dead Space Extraction, 2026-11-12). On the console the sound
+// path runs at priorities 99-103 (Sony's libmixer: _cellsurMixerMain, _sys_MixerChStripMain, _sys_mixerSurBusReq;
+// EngineX's sound thread at 100, which every 10 ms runs an SPU task that produces the next 512 samples) and
+// preempts the game (1001). Guest priorities are otherwise left to the host scheduler, where a thread that
+// becomes ready waits for a free core like any other. The sound thread can only produce about 7 % faster than
+// the output consumes, so every wake-up that came late on busy cores (another program, shader compiles, a load)
+// left the mixer a moment without data: blocks of silence in the middle of the sound, heard as crackle (330-430
+// such blocks per 10 s with eight competing threads). Threads created with a guest priority of 200 or better
+// (the game's own threads start at 800) run at the audio clock's host priority; they sleep nearly all the time.
+// RFOM_AUDIO_THREAD_PRIORITY=0: as before.
+thread_local bool t_urgent = false;
+
+void apply_host_priority(const std::string& name, s32 prio) {
+#ifdef _WIN32
+    static const bool on = [] { const char* e = std::getenv("RFOM_AUDIO_THREAD_PRIORITY"); return !(e && *e == '0'); }();
+    if (!on || prio > 200) return;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    t_urgent = true;
+    log(Log::Info, "ppu thread \"%s\" (guest priority %d): host priority raised (RFOM_AUDIO_THREAD_PRIORITY=0 leaves it)", name.c_str(), prio);
+#else
+    (void)name; (void)prio;
+#endif
+}
 
 struct PPUThread {
     u32 id = 0;
@@ -45,6 +79,7 @@ void thread_main(std::shared_ptr<PPUThread> t) {
     prof::thread_begin(("ppu " + t->name).c_str());
     strace::set_thread(t->id, "ppu " + t->name);
     t_self = t.get();
+    apply_host_priority(t->name, t->prio);
     u64 status = 0;
     try {
         call_indirect(t->ctx, mem::base(), t->entry);
@@ -186,6 +221,8 @@ bool ppu_thread_wait_blocked(u32 thread_id, u64 seq, u32 timeout_us) {
     }
     return true;
 }
+
+bool ppu_thread_is_urgent() { return t_urgent; }
 
 void ppu_thread_will_block() {
     PPUThread* t = t_self;

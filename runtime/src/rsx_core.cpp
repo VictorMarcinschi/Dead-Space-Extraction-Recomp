@@ -24,6 +24,7 @@ namespace ft {
 bool g_on = false;
 u64 g_tsc[kKinds] = {};
 u64 g_put_tsc = 0;
+u64 g_acquire_wait_ns = 0;
 u64 g_textures = 0, g_surfaces = 0, g_upload_bytes = 0;
 double g_inline_pso_ms = 0.0;
 u64 now() { return __rdtsc(); }
@@ -428,6 +429,7 @@ void Core::method(u32 reg, u32 arg) {
             std::this_thread::yield();
         }
         if (waited) strace::ev('a', nullptr, st.semaphore_offset, arg);
+        ft::g_acquire_wait_ns = waited ? u64(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()) : 0;
         if (waited && backend) backend->acquired_after_wait(*this);
         break;
     }

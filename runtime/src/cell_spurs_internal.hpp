@@ -136,6 +136,7 @@ struct Spurs {
     // RFOM_SPURS_WAKE_ON_SYNC: workers waiting idle, a pending forced probe (consumed by the first idle worker that
     // sees it), the last wake's time (at most one per 20 us), counts for the stats line
     std::atomic<u32> idle{0};
+    std::atomic<bool> urgent{false};  // a raised-priority guest thread starts tasksets here: the workers run raised too
     std::atomic<bool> sync_probe{false};
     std::atomic<s64> last_sync_wake_ns{0};
     std::atomic<u64> sync_wakes{0};

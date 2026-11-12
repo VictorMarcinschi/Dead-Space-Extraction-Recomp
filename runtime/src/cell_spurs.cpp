@@ -26,6 +26,16 @@
 #include <thread>
 #include <vector>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace rfom::hle {
 
 // Shared state and types: cell_spurs_internal.hpp (also used by cell_spurs_taskset.cpp).
@@ -445,9 +455,16 @@ void Worker::run() {
     spu::ls_write32(*spu, kExitTrap, kStopExit);
     spu::ls_write32(*spu, kSelectTrap, kStopSelect);
     spu::ls_write32(*spu, kTaskSyscallTrap, kStopTaskSyscall);
+    bool raised = false;
     for (;;) {
         int wid;
         bool probe = false;
+#ifdef _WIN32
+        if (!raised && s->urgent.load(std::memory_order_relaxed)) {
+            raised = true;
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        }
+#endif
         {
             std::unique_lock<std::mutex> lk(s->m);
             if (s->exiting) break;
@@ -978,6 +995,10 @@ u32 add_workload(u8* base, Spurs* s, u32 pwid, u32 pm, u32 size, u64 data, u32 p
     write_be32(sp + SP_ENABLED, read_be32(sp + SP_ENABLED) | (0x80000000u >> wid));
     s->disabled[wid] = false;
     st32(base, pwid, wid);
+    // (the first 64, then every 1,000th: Dead Space Extraction's sound thread creates and joins a taskset every 10 ms,
+    // three log lines each, 280 lines a second from a thread on the audio path)
+    static std::atomic<u64> added{0};
+    if (const u64 nth = added.fetch_add(1); nth < 64 || nth % 1000 == 0)
     log(Log::Info, "cellSpursAddWorkload: wid %u%s%s, policy module %08X+0x%X, data %llX, contention %u..%u, priority %02X%02X%02X%02X%02X%02X%02X%02X",
         wid, name ? " " : "", name ? name : "", pm, size, (unsigned long long)data, minc, maxc, base[prio], base[prio + 1], base[prio + 2],
         base[prio + 3], base[prio + 4], base[prio + 5], base[prio + 6], base[prio + 7]);

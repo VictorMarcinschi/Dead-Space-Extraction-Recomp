@@ -22,6 +22,7 @@ inline const char* const kNames[kKinds] = {"acquire", "draw", "upload", "surface
 extern bool g_on;
 extern u64 g_tsc[kKinds];
 extern u64 g_put_tsc;  // when the FIFO thread last saw PUT move
+extern u64 g_acquire_wait_ns;  // how long the last NV406E semaphore acquire waited (0: the label already matched)
 extern u64 g_textures, g_surfaces, g_upload_bytes;  // set by the renderer's flip: totals so far, this frame's upload bytes
 extern double g_inline_pso_ms;                      // pipelines created on the FIFO thread this frame
 u64 now();             // __rdtsc

@@ -60,6 +60,8 @@ u32 ppu_thread_create(u32 entry_opd, u64 arg, s32 prio, u32 stack_size, u64 flag
 // Lets a creator wait until a newly created higher-priority thread has blocked,
 // which is what the PS3's strict-priority scheduler guarantees.
 void ppu_thread_will_block();
+// True on a guest thread that runs at a raised host priority (the audio path, see lv2_thread.cpp).
+bool ppu_thread_is_urgent();
 // Number of blocking calls a PPU thread has entered, and a wait until it enters
 // another one (for HLE work that the console completes asynchronously, so its
 // completion arrives after the submitting thread has gone to sleep).

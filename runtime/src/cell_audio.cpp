@@ -171,9 +171,18 @@ void audio_thread() {
     std::vector<float> mix(kBlockSamples * 2);
     u32 dropouts = 0, q_min = ~0u, q_max = 0;
     u64 q_sum = 0, q_n = 0;
+    // RFOM_AUDIO_LOG=1 logs each dropout with its time. (A wait for the empty block was tried here and removed,
+    // 2026-11-12: the block is not late, the mixer had no data for it, so it never came during the wait and the
+    // clock only lost time. The cause is upstream: see the audio thread priorities in lv2_thread.cpp.)
+    static const bool late_log = [] { const char* e = std::getenv("RFOM_AUDIO_LOG"); return e && *e == '1'; }();
+    u32 tick_late_max_us = 0;
     for (;;) {
         next += trimmed;
         precise_sleep_until(next);
+        {
+            const auto woke = Clock::now();
+            if (woke > next) tick_late_max_us = std::max(tick_late_max_us, u32(std::chrono::duration_cast<std::chrono::microseconds>(woke - next).count()));
+        }
         if (device) {
             u32 q = audio_out::queued_frames();
             q_min = std::min(q_min, q);
@@ -210,7 +219,10 @@ void audio_thread() {
                 // dropout check: an empty block right after one with sound (the game was late)
                 bool empty = true;
                 for (u32 k = 0; k < p.channels * kBlockSamples && empty; k++) empty = read_be32(blk + 4 * k) == 0;
-                if (empty && p.had_sound) dropouts++;
+                if (empty && p.had_sound) {
+                    dropouts++;
+                    if (late_log) log(Log::Info, "audio: dropout at %.3f s (an empty block after sound)", double(t) / 1e6);
+                }
                 for (u32 k = 0; k < p.channels * kBlockSamples; k++)
                     p.channel_peak[k % p.channels] = std::max(p.channel_peak[k % p.channels], std::fabs(bit_cast<f32>(read_be32(blk + 4 * k))));
                 p.had_sound = !empty;
@@ -232,6 +244,8 @@ void audio_thread() {
             log(Log::Info, "audio: output peak %.3f, %u dropouts, device queue %u..%u frames (mean %.1f ms) over the last 10 s; limiter active %.1f%% of blocks",
                 peak, dropouts, device ? q_min : 0u, device ? q_max : 0u, q_n ? double(q_sum) / double(q_n) / 48.0 : 0.0,
                 100.0 * double(limiter.engaged_blocks) / double(blocks));
+            if (late_log) log(Log::Info, "audio:   the block clock woke up to %.2f ms late", tick_late_max_us / 1000.0);
+            tick_late_max_us = 0;
             limiter.engaged_blocks = 0;
             q_min = ~0u;
             q_max = 0;

@@ -667,6 +667,11 @@ u32 create_taskset(u8* base, u32 spurs_addr, u32 taskset, u64 args, u32 prio, u3
         std::lock_guard<std::mutex> lk(s->m);
         s->taskset_of_wid[wid] = taskset;
     }
+    // (a taskset started by an audio thread, see lv2_thread.cpp: its tasks must not wait behind busy cores either)
+    if (lv2::ppu_thread_is_urgent() && !s->urgent.exchange(true))
+        log(Log::Info, "spurs %08X: tasksets come from a raised-priority thread; its SPU workers run at a raised host priority", spurs_addr);
+    static std::atomic<u64> created{0};  // (logged like cellSpursAddWorkload: the first 64, then every 1,000th)
+    if (const u64 nth = created.fetch_add(1); nth < 64 || nth % 1000 == 0)
     log(Log::Info, "cellSpursCreateTaskset(%08X, spurs %08X): \"%s\" wid %u, args %llX, max contention %u, priority %02X%02X%02X%02X%02X%02X%02X%02X", taskset,
         spurs_addr, name.c_str(), wid, (unsigned long long)args, max_contention, base[prio], base[prio + 1], base[prio + 2], base[prio + 3],
         base[prio + 4], base[prio + 5], base[prio + 6], base[prio + 7]);
@@ -884,7 +889,9 @@ void cellSpursJoinTaskset(PPUContext& ctx, u8* base) {
         std::lock_guard<std::mutex> lk(g_ts_mutex);
         g_tasksets.erase(taskset);
     }
-    log(Log::Info, "cellSpursJoinTaskset(%08X): workload removed", taskset);
+    static std::atomic<u64> joined{0};
+    if (const u64 nth = joined.fetch_add(1); nth < 64 || nth % 1000 == 0)
+        log(Log::Info, "cellSpursJoinTaskset(%08X): workload removed (join %llu)", taskset, (unsigned long long)(nth + 1));
     ctx.r[3] = CELL_OK;
 }
 
