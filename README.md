@@ -123,10 +123,14 @@ been tested.
   written to `userdata\keybindings.txt` on first start and can be edited there. In the pause menu the left button
   confirms and Esc resumes (or goes back a page). Hold X where the game asks you to shake the controller; on a
   controller without a motion sensor, hold a stick click.
-- **Some draws are still skipped in the level** (a few per second): effects that read the depth buffer while it
-  is being written.
+- **Effects that read the depth buffer while writing it** (a few draws per second in levels) used to be
+  skipped; they are now drawn from a copy of the depth buffer taken before the draw. Not yet checked on a frame
+  that contains one (`RFOM_DEPTH_FEEDBACK_SKIP=1` skips them as before).
 - **The outro movie is untested** (the logo movie plays; see above).
-- **System dialogs have no window yet**: their text goes to the log and they are answered automatically.
+- **System dialogs are answered automatically by default**; their text goes to the log. `RFOM_MSGDIALOG_UI=1`
+  shows them in a window over the picture instead (keyboard, mouse or controller); new and untried in play.
+- **F10 opens a settings overlay** (frame rate in levels, movies, resolution scale, pacing, input); several of
+  its picture options are carried over from the engine and not tested with this game yet.
 - Only NPEB00347 version 01.00 is supported: the recompiled code and the game patch addresses are made for that
   executable.
 - Windows only.

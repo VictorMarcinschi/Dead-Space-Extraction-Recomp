@@ -97,6 +97,11 @@ void present_window_poll(u32 width, u32 height);
 bool present_live_window_shown();
 // The live view's rate (RFOM_FEED): RFOM_PAD_LIVE "feed=<fps>" (cell_gcm_sys.cpp).
 void feed_fps_request(double fps);
+// System dialogs (cellMsgDialog) in a window over the game picture (RFOM_MSGDIALOG_UI=1): cell_sysutil.cpp
+// queues the dialog and posts to the game window (false: no visible window); the window thread then runs
+// system_dialog_on_window_thread, which shows it (settings::show_message) and delivers the answer.
+bool present_post_system_dialog();
+void system_dialog_on_window_thread(void* hwnd);
 // The startup precompile's progress screen (rsx_d3d12.cpp Renderer::precompile), after present_init.
 void precompile_screen(u32 done, u32 total, const char* phase);
 // --precompile-preview (launcher): that screen at w x h to a PNG, without a window or GPU (the disc art from user / game folder).

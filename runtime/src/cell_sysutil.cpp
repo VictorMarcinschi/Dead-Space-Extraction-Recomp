@@ -3,7 +3,9 @@
 // 16:9 display with stereo LPCM output.
 #include "modules.hpp"
 #include <rfom/lv2.hpp>
+#include <rfom/settings.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -129,11 +131,35 @@ constexpr s32 CELL_MSGDIALOG_BUTTON_NONE = -1, CELL_MSGDIALOG_BUTTON_OK = 1, CEL
               CELL_MSGDIALOG_BUTTON_ESCAPE = 3;
 struct MsgDialog { bool open = false; u32 callback = 0, userdata = 0; } g_dialog;  // g_cb_mutex
 
+// RFOM_MSGDIALOG_UI=1 (opt-in until seen in a window, 2026-11-12): the dialog is shown over the game picture
+// in the settings overlay's look (settings::show_message, on the window thread) and the player's answer goes
+// to the callback: YES / NO, OK, or BUTTON_ESCAPE for a notice; a dialog without buttons stays until the game
+// closes it. Without a visible window (headless runs) and without the switch, the answers above.
+struct ShownDialog { bool active = false; u32 seq = 0; int buttons = 0; std::string text; u32 callback = 0, userdata = 0; } g_shown;  // g_cb_mutex
+std::atomic<bool> g_shown_closed{false};  // the game closed / aborted the dialog on screen
+bool shown_closed() { return g_shown_closed.load(); }
+bool dialog_ui() {
+    static const bool on = [] { const char* e = std::getenv("RFOM_MSGDIALOG_UI"); return e && e[0] == '1'; }();
+    return on;
+}
+
 void open_dialog(PPUContext& ctx, u32 button_type, const std::string& text, u32 callback, u32 userdata, bool cancel_ok = false, u32 type = 0) {
     static const bool answer_no = [] { const char* e = std::getenv("RFOM_MSGDIALOG_ANSWER"); return e && (e[0] == 'n' || e[0] == 'N'); }();
     std::string one_line = text;
     std::replace(one_line.begin(), one_line.end(), '\n', '|');
     std::lock_guard<std::mutex> lk(g_cb_mutex);
+    if (dialog_ui()) {
+        g_shown = {true, g_shown.seq + 1, button_type == 0 ? (cancel_ok ? 3 : 0) : button_type == 1 ? 1 : 2, text, callback, userdata};
+        g_shown_closed = false;
+        if (present_post_system_dialog()) {
+            g_dialog = {true, callback, userdata};
+            log(Log::Info, "msg dialog (%s, type %X): \"%s\" -> shown in a window", button_type == 1 ? "YES / NO" : button_type ? "OK" : cancel_ok ? "notice" : "no buttons",
+                type, one_line.c_str());
+            ctx.r[3] = CELL_OK;
+            return;
+        }
+        g_shown.active = false;  // no visible window: answered as below
+    }
     if (button_type == 0 && cancel_ok) {
         // No buttons, cancel allowed: a notice the player dismisses with the back button (Extraction's "saves data
         // automatically" text; the game waits for it). Dismissed at once: the callback gets BUTTON_ESCAPE.
@@ -170,6 +196,8 @@ void cellMsgDialogClose(PPUContext& ctx, u8*) {
     log(Log::Info, "msg dialog closed by the game");
     if (g_dialog.callback) g_deferred.push_back({g_dialog.callback, u64(s64(CELL_MSGDIALOG_BUTTON_NONE)), g_dialog.userdata});
     g_dialog = {};
+    g_shown.active = false;
+    g_shown_closed = true;
     ctx.r[3] = CELL_OK;
 }
 // cellMsgDialogAbort(): closes it without a callback.
@@ -177,6 +205,8 @@ void cellMsgDialogAbort(PPUContext& ctx, u8*) {
     std::lock_guard<std::mutex> lk(g_cb_mutex);
     ctx.r[3] = g_dialog.open ? CELL_OK : CELL_MSGDIALOG_ERROR_DIALOG_NOT_OPENED;
     g_dialog = {};
+    g_shown.active = false;
+    g_shown_closed = true;
 }
 void msg_dialog_progress(PPUContext& ctx, u8*) {
     std::lock_guard<std::mutex> lk(g_cb_mutex);
@@ -312,6 +342,34 @@ void cellDiscGameRegisterDiscChangeCallback(PPUContext& ctx, u8*) { ctx.r[3] = C
 void cellDiscGameUnregisterDiscChangeCallback(PPUContext& ctx, u8*) { ctx.r[3] = CELL_OK; }
 
 } // namespace
+
+// Window thread (the game window's procedure, on present_post_system_dialog's message): shows the waiting
+// dialog and queues the game's callback with the answer for its next cellSysutilCheckCallback. A dialog
+// opened while another is on screen is shown after it.
+void system_dialog_on_window_thread(void* hwnd) {
+    static bool busy = false;
+    if (busy) return;  // (re-entered through the message loop of the dialog on screen: the loop below takes it)
+    busy = true;
+    for (;;) {
+        ShownDialog d;
+        {
+            std::lock_guard<std::mutex> lk(g_cb_mutex);
+            if (!g_shown.active) break;
+            d = g_shown;
+        }
+        const int r = settings::show_message(hwnd, d.text, d.buttons, shown_closed);
+        std::lock_guard<std::mutex> lk(g_cb_mutex);
+        if (!g_shown.active || g_shown.seq != d.seq) continue;  // closed by the game meanwhile (its callback is queued), or replaced
+        g_shown.active = false;
+        if (d.buttons == 0 || r == 0) break;  // no buttons: stays the game's to close (or no window could be made)
+        const s32 button = d.buttons == 1 ? (r == 1 ? CELL_MSGDIALOG_BUTTON_YES : CELL_MSGDIALOG_BUTTON_NO)
+                         : d.buttons == 3 ? CELL_MSGDIALOG_BUTTON_ESCAPE : CELL_MSGDIALOG_BUTTON_OK;
+        log(Log::Info, "msg dialog answered in the window: %s", d.buttons == 1 ? (r == 1 ? "YES" : "NO") : d.buttons == 3 ? "dismissed" : "OK");
+        g_dialog = {};
+        if (d.callback) g_deferred.push_back({d.callback, u64(s64(button)), d.userdata});
+    }
+    busy = false;
+}
 
 void register_cell_sysutil() {
     const char* m = "cellSysutil";

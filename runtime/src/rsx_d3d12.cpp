@@ -5007,7 +5007,18 @@ bool Renderer::Impl::bind_texture(Core& c, u32 unit, const Targets& tg, bool sha
     static const bool no_depth_copy = std::getenv("RFOM_NO_DEPTH_COPY") != nullptr;  // debugging: old behaviour
     if (flat && !surf && base_format == 0x85 && !no_depth_copy)
         if (auto it = depth_at.find(address); it != depth_at.end() && it->second->format == 2) {
-            if (it->second == tg.depth && (R(DEPTH_MASK) & 1)) { why = "sampling the bound depth surface while writing it"; return false; }
+            // The bound depth surface, with depth writes on (Dead Space Extraction's soft effects in levels:
+            // a few draws a second were skipped, 2026-11-12). The draw reads the copy taken now, i.e. the depth
+            // as it was before this draw: what the RSX's texture cache mostly returns for such a loop. Each
+            // such draw costs one conversion (the copy is stale again after it).
+            // RFOM_DEPTH_FEEDBACK_SKIP=1: skip these draws as before (A/B).
+            static const bool feedback_skip = std::getenv("RFOM_DEPTH_FEEDBACK_SKIP") != nullptr;
+            if (it->second == tg.depth && (R(DEPTH_MASK) & 1)) {
+                if (feedback_skip) { why = "sampling the bound depth surface while writing it"; return false; }
+                static bool noted = false;
+                if (!noted && (noted = true))
+                    log(Log::Info, "renderer: a draw samples the bound depth surface %08X while writing it: it reads a copy taken before the draw", address);
+            }
             zcopy = depth_as_color(*it->second, why);
             if (!zcopy) return false;
         }

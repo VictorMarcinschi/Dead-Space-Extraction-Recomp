@@ -144,7 +144,13 @@ void toggle_fullscreen(HWND h) {
     log(Log::Info, "display: %s", full ? "fullscreen (borderless)" : "windowed");
 }
 
+constexpr UINT kMsgSystemDialog = WM_APP + 21;  // present_post_system_dialog(): a cellMsgDialog waits to be shown
+
 LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM w, LPARAM l) {
+    if (msg == kMsgSystemDialog) {  // (cell_sysutil.cpp: shows it over the picture and returns once answered / closed)
+        system_dialog_on_window_thread(h);
+        return 0;
+    }
     if (msg == WM_KEYDOWN && w == VK_F12 && !(l & (1 << 30))) {  // F12 (not auto-repeat): capture the next frame
         rsx::capture_request();
         return 0;
@@ -578,6 +584,12 @@ void present_window_request(bool show) {
 }
 
 bool present_live_window_shown() { return g_live_window.load() && p.hwnd && !p.hidden.load(); }
+// A system dialog of the game is waiting (cell_sysutil.cpp): asks the window thread to show it. False without
+// a visible window (headless runs: the caller answers the dialog itself).
+bool present_post_system_dialog() {
+    if (!p.hwnd || p.hidden.load() || !IsWindowVisible(p.hwnd)) return false;
+    return PostMessageW(p.hwnd, kMsgSystemDialog, 0, 0) != 0;
+}
 
 void present_window_poll(u32 width, u32 height) {
     const int r = g_window_req.exchange(0);
@@ -717,11 +729,10 @@ void present_frame(const u8* src, u32 src_pitch, u32 width, u32 height, std::vec
 }
 
 // --- The startup precompile's screen --------------------------------------------------------------
-// Taken over from R2 / R3 (R3 fa2bfde, 2026-11-04) and restyled for Heavenly Sword (owner, 2026-11-06: "more
-// HS specific"): the key art and the wordmark of the user's own disc (PS3_GAME\PIC1.PNG, ICON0.PNG),
-// "PREPARING SHADERS" in letter-spaced Palatino capitals (the wordmark's engraved serif look) between two
-// tapered gold rules ending in blade lozenges, a gold bar on a dark red track, the count, the share and
-// the time left; drawn with GDI at the swap chain's size
+// Taken over from the earlier titles and restyled for Dead Space Extraction (2026-11-12): the key art and the
+// emblem of the user's own copy (PS3_GAME\PIC1.PNG, ICON0.PNG), "PREPARING SHADERS" in letter-spaced
+// Bahnschrift capitals between two tapered cyan rules ending in segment marks (the RIG's look), a cyan bar
+// on a dark teal track, the count, the share and the time left; drawn with GDI at the swap chain's size
 // (sharp at any RFOM_RES_SCALE). The art is read from <user>\art (the setup copies it there from the disc),
 // else from the game folder's PS3_GAME; nothing of it is in the repository or the package. Without it the
 // same screen on a dark background.
@@ -886,33 +897,33 @@ void render(u32 W, u32 H, u32 done, u32 total, const char* phase, double eta_s, 
         HGDIOBJ old_bmp = SelectObject(dc, bmp);
         u32* px = static_cast<u32*>(bits);
         std::memcpy(px, c.bg.data(), c.bg.size() * 4);
-        // the wordmark's palette: engraved gold on near-black, Nariko's red as the second accent
-        const COLORREF cream = RGB(240, 224, 184), muted = RGB(196, 176, 140), dim = RGB(134, 118, 92), gold = RGB(222, 182, 96),
-                       deep_gold = RGB(132, 94, 40), red = RGB(150, 26, 30);
+        // the palette: the RIG's cyan on near-black (names from the earlier screen: cream = text, gold = accent)
+        const COLORREF cream = RGB(222, 238, 242), muted = RGB(150, 180, 188), dim = RGB(96, 118, 126), gold = RGB(96, 214, 232),
+                       deep_gold = RGB(36, 96, 108);
         auto put = [&](int x0, int y0, int x1, int y1, u32 bgr) {  // a rectangle of 0x00RRGGBB, straight into the DIB
             for (int y = std::max(0, y0); y < std::min(int(H), y1); y++)
                 for (int x = std::max(0, x0); x < std::min(int(W), x1); x++) px[size_t(y) * W + x] = 0xFF000000u | bgr;
         };
-        // the bar: a dark red track in a deep-gold frame, the done part gold from deep to bright with a
-        // lighter edge on top (the wordmark's bevel)
+        // the bar: a dark teal track in a deep-cyan frame, the done part cyan from deep to bright with a
+        // lighter edge on top
         const int bw = int(W) * 44 / 100, bh = std::max(6, int(H) / 88), bx = (int(W) - bw) / 2, by = int(H) * 81 / 100;
         const int fr = std::max(1, int(H) / 720);
-        put(bx - fr, by - fr, bx + bw + fr, by + bh + fr, 0x6E4E22);
-        put(bx, by, bx + bw, by + bh, 0x2A0E10);
+        put(bx - fr, by - fr, bx + bw + fr, by + bh + fr, 0x24606C);
+        put(bx, by, bx + bw, by + bh, 0x0A1E24);
         const int fw = total ? int(s64(bw) * std::min(done, total) / total) : 0;
         for (int x = 0; x < fw; x++) {
             const double t = bw > 1 ? double(x) / (bw - 1) : 1.0;
-            const u32 r = u32(150 + 88 * t), g = u32(100 + 92 * t), b = u32(36 + 72 * t);
+            const u32 r = u32(30 + 66 * t), g = u32(132 + 82 * t), b = u32(150 + 82 * t);
             put(bx + x, by, bx + x + 1, by + bh, r << 16 | g << 8 | b);
             put(bx + x, by, bx + x + 1, by + std::max(1, bh / 4), std::min(255u, r + 40) << 16 | std::min(255u, g + 40) << 8 | std::min(255u, b + 40));
         }
         auto font = [&](int px_h, int weight, const wchar_t* face) {
             return CreateFontW(-px_h, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
-                               DEFAULT_PITCH | FF_ROMAN, face);
+                               DEFAULT_PITCH | FF_SWISS, face);
         };
-        // Palatino Linotype (Windows' own; a Trajan-like serif as the wordmark's) in capitals
-        HFONT title = font(int(H) / 20, FW_BOLD, L"Palatino Linotype"), head = font(int(H) / 24, FW_BOLD, L"Palatino Linotype"),
-              body = font(int(H) / 42, FW_NORMAL, L"Palatino Linotype"), note = font(int(H) / 56, FW_NORMAL, L"Palatino Linotype");
+        // Bahnschrift (Windows' own narrow sans, close to the game's interface type) in capitals
+        HFONT title = font(int(H) / 20, FW_BOLD, L"Bahnschrift"), head = font(int(H) / 26, FW_SEMIBOLD, L"Bahnschrift"),
+              body = font(int(H) / 42, FW_NORMAL, L"Bahnschrift"), note = font(int(H) / 56, FW_NORMAL, L"Bahnschrift");
         SetBkMode(dc, TRANSPARENT);
         auto extent = [&](HFONT f, const std::wstring& s) {
             HGDIOBJ old = SelectObject(dc, f);
@@ -941,14 +952,14 @@ void render(u32 W, u32 H, u32 done, u32 total, const char* phase, double eta_s, 
             DeleteObject(b);
             DeleteObject(pen);
         };
-        // a blade lozenge (a long thin diamond, the sword's tip) with a red heart; `dir` points the long
-        // axis outwards (-1 left, +1 right): the outer half is the longer one
+        // a segment mark at a rule's outer end: three short bars of falling height, like the segments of the
+        // RIG's health spine; `dir` points outwards (-1 left, +1 right)
         auto blade = [&](int cx, int cy, int r, int dir) {
-            const POINT pt[4] = {{LONG(cx - r * (dir < 0 ? 4 : 2)), LONG(cy)}, {LONG(cx), LONG(cy - r * 0.6)}, {LONG(cx + r * (dir > 0 ? 4 : 2)), LONG(cy)},
-                                 {LONG(cx), LONG(cy + r * 0.6)}};
-            poly(pt, 4, gold);
-            const POINT in[4] = {{LONG(cx - r), LONG(cy)}, {LONG(cx), LONG(cy - r * 0.3)}, {LONG(cx + r), LONG(cy)}, {LONG(cx), LONG(cy + r * 0.3)}};
-            poly(in, 4, red);
+            for (int k = 0; k < 3; k++) {
+                const int x = cx + dir * k * r * 3 / 2, hh = std::max(1, r * (3 - k) / 2), hw = std::max(1, r / 2);
+                const POINT pt[4] = {{LONG(x - hw), LONG(cy - hh)}, {LONG(x + hw), LONG(cy - hh)}, {LONG(x + hw), LONG(cy + hh)}, {LONG(x - hw), LONG(cy + hh)}};
+                poly(pt, 4, k == 0 ? gold : deep_gold);
+            }
         };
         // a rule that tapers from `from` (full thickness t) to `to` (one pixel), x only
         auto taper = [&](int from, int to, int cy, int t, COLORREF col) {
@@ -959,9 +970,9 @@ void render(u32 W, u32 H, u32 done, u32 total, const char* phase, double eta_s, 
             }
         };
         GdiFlush();  // (direct pixel writes above, GDI from here on)
-        // top left: the disc's wordmark (composed into the background), else "RESISTANCE 3"
+        // top left: the game's own emblem (composed into the background), else its name
         if (!c.logo_scaled.w) text(title, int(H) / 22, int(H) / 14 - int(extent(title, L"R").cy) / 2, cream, L"DEAD SPACE EXTRACTION", TA_LEFT);
-        // the heading, letter-spaced capitals, between two tapered gold rules that end in blade lozenges
+        // the heading, letter-spaced capitals, between two tapered cyan rules that end in segment marks
         const std::wstring heading = L"PREPARING SHADERS";
         SetTextCharacterExtra(dc, std::max(2, int(H) / 150));
         const SIZE he = extent(head, heading);

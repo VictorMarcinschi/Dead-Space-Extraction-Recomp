@@ -61,43 +61,34 @@ constexpr int kTabCount = int(std::size(kTabs));
 
 const Setting kSettings[] = {
     // DISPLAY
-    {"FPS", "Frame rate", Kind::Choice, "30:30 fps|60:60 fps", "30", 0,
-     "60 doubles the game's vblank rate (hs_vblank_reload_hook); game speed stays right. Battles need the PERFORMANCE options for 60."},
+    {"DSE_FPS", "Frame rate in levels", Kind::Choice, ":60 fps|30:30 fps (the console's)", "", 0,
+     "The console runs levels at 30 and menus at 60. 60 keeps levels at 60 too; game speed is unchanged."},
     {"RES_SCALE", "Internal resolution", Kind::Choice, "1:1x  1280x720|2:2x  2560x1440|3:3x  3840x2160|4:4x  5120x2880", "1", 0,
-     "Renders the game at a multiple of the PS3's 1280x720. 3x is 4K."},
-    {"MSAA", "Anti-aliasing", Kind::Choice, "0:game's 2x2 supersampling|2:2x MSAA|4:4x MSAA|8:8x MSAA", "0", 0,
-     "MSAA replaces the game's 2x2 supersampling: at 4K about half the GPU time. Alpha-tested foliage is a little rougher."},
+     "Renders the game at a multiple of the PS3's 1280x720. 3x is 4K. Not tested with this game yet."},
     {"FULLSCREEN", "Start in fullscreen", Kind::Bool, "", "0", 0, "Borderless fullscreen at start. F11 or Alt+Enter switches while playing."},
     {"VSYNC", "V-sync", Kind::Bool, "", "0", 0, "Waits for the display's refresh before showing a frame."},
     {"HDR", "HDR output", Kind::Bool, "", "0", 0, "Expands highlights to an HDR display's peak brightness. Needs HDR switched on in Windows."},
     // PICTURE
-    {"POSTAA", "Edge smoothing", Kind::Bool, "", "0", 1, "A post-process anti-aliasing pass after the game's own."},
-    {"SHARPEN", "Sharpening", Kind::Number, "0.05:1:0.05:off", "", 1, "Sharpening strength from 0.05 to 1."},
-    {"ANISO", "Anisotropic filtering", Kind::Choice, "0:off|2:2x|4:4x|8:8x|16:16x", "0", 1, "Sharper textures on surfaces seen at a grazing angle."},
-    {"SHADOW_SCALE", "Shadow map resolution", Kind::Choice, "1:1x|2:2x|4:4x", "1", 1, "Multiplies the size of the shadow maps."},
-    {"SHADOW_PCF", "Soft shadows", Kind::Bool, "", "0", 1, "Filters the edges of shadows (PCF)."},
-    {"SRGB_OUT", "sRGB output", Kind::Bool, "", "1", 1,
-     "The RSX's sRGB output conversion of the tone-map pass. Use together with texture gamma decode: either one alone is too dark or washed out."},
-    {"TEX_GAMMA", "Texture gamma decode", Kind::Bool, "", "1", 1, "Use together with sRGB output. Both on match the PS3's colours."},
-    {"DEPTH_BOUNDS", "Shadow cascade depth bounds", Kind::Bool, "", "1", 1,
-     "The RSX depth bounds test that limits each shadow cascade to its depth slice. Off brings back the hard-edged band."},
-    {"OCCLUSION", "Occlusion queries", Kind::Bool, "", "1", 1, "Skips objects hidden behind others, as the PS3 does. Off draws everything (slower)."},
-    // PERFORMANCE (the 60 fps set of 2026-11-06, owner tests F / G / H: all off = the PS3's behaviour)
-    {"SPURS_SPUS", "SPU workers", Kind::Choice, ":5 (the game's)|6:6", "", 2,
-     "Six SPURS workers instead of the PS3's five: the job lists hold six. Battles about 13-15 % faster."},
-    {"SPURS_WAKE_ON_SYNC", "Wake idle SPU workers on every job sync", Kind::Choice, ":off|1:on", "", 2,
-     "An idle worker re-checks for work after every job claim or completion. Battles 41 -> 50 fps at 60."},
-    {"HS_CLAIM_AHEAD", "Job manager claim-ahead fix", Kind::Choice, ":off (the game's)|0:on", "", 2,
-     "Stops the job manager from binding the next job to a busy SPU. Battles reach ~59 fps at 60 with the two options above."},
+    {"SAIL_PLAY", "Movies", Kind::Choice, ":play|0:skip", "", 1, "The logo movie at start and the outro. Skip goes straight to the title screen."},
+    {"POSTAA", "Edge smoothing", Kind::Bool, "", "0", 1, "A post-process anti-aliasing pass after the game's own. Not tested with this game yet."},
+    {"SHARPEN", "Sharpening", Kind::Number, "0.05:1:0.05:off", "", 1, "Sharpening strength from 0.05 to 1. Not tested with this game yet."},
+    {"ANISO", "Anisotropic filtering", Kind::Choice, "0:off|2:2x|4:4x|8:8x|16:16x", "0", 1,
+     "Sharper textures on surfaces seen at a grazing angle. Not tested with this game yet."},
+    // PERFORMANCE
+    {"VBLANK_LOCK", "Even frame pacing", Kind::Choice, ":on|0:off", "", 2,
+     "Times each frame from the previous one, so frames stay evenly spaced under load. Off is the older pacing."},
+    {"AUDIO_THREAD_PRIORITY", "Sound thread priority", Kind::Choice, ":raised|0:normal", "", 2,
+     "Keeps the sound thread ahead of other work, so sound does not crackle while the PC is busy."},
     {"INDEX_CACHE", "Index cache", Kind::Choice, ":on|0:off", "", 2,
-     "Keeps converted index lists on the GPU while their bytes are unchanged. 4K battles 52 -> 59 fps. Off reconverts every draw."},
+     "Keeps converted index lists on the GPU while their bytes are unchanged. Off reconverts every draw."},
+    {"PRECOMPILE", "Prepare shaders at start", Kind::Bool, "", "1", 2,
+     "Compiles every known shader before the game starts, so that play has no shader hitches."},
     // INPUT & SOUND
+    {"DSE_MOUSE_SENS", "Mouse pointer speed", Kind::Number, "0.1:5:0.1", "1", 3, "How far the pointer and the reticule move per mouse count. 1 is one pixel."},
     {"PAD_DEADZONE", "Controller dead zone", Kind::Number, "0.01:0.5:0.01:raw", "", 3,
      "Radial dead zone of Xbox controllers as a fraction of the stick's travel. Raw passes the stick on unchanged."},
     {"RUMBLE", "Controller rumble", Kind::Number, "0:1:0.1", "1", 3, "Rumble strength. 0 never rumbles."},
     {"AUDIO_DEVICE", "Audio device", Kind::Text, "Windows default", "", 3, "Part of the output device's name. Empty follows the Windows default device."},
-    {"PRECOMPILE", "Prepare shaders at start", Kind::Bool, "", "1", 3,
-     "Compiles every known shader before the game starts, so that play has no shader hitches."},
 };
 
 std::mutex g_mutex;
@@ -282,6 +273,11 @@ struct Ui {
     bool editing = false;
     std::string edit;
     int modal = 0, modal_focus = 1;  // 1 exit to desktop, 2 discard changes; focus 0 = the action, 1 = back
+    // modal 3: a system message of the game (show_message): only its box is drawn. msg_buttons: 0 none (stays
+    // until the game closes it), 1 YES / NO, 2 OK, 3 a notice the player dismisses. msg_result: 1 yes / ok,
+    // 2 no, 3 dismissed, 0 closed by the game.
+    std::string msg_text;
+    int msg_buttons = 0, msg_result = 0;
     bool pad = false;                // the last input came from the controller: its prompts in the header
     u32 pad_kind = 2;                // pad0_active_device() kind: 3 = PlayStation symbols
     std::vector<Hit> hits;           // filled by paint(), in logical units
@@ -365,6 +361,17 @@ Act close_request(Ui& u) {
 }
 
 Act press(Ui& u, Key k) {
+    if (u.modal == 3) {  // the game's message: the answer closes it
+        if (u.msg_buttons == 0) return Act::None;
+        if (u.msg_buttons == 1) {
+            if (k == K_LEFT || k == K_RIGHT || k == K_UP || k == K_DOWN) { u.modal_focus ^= 1; return Act::None; }
+            if (k == K_BACK) { u.msg_result = 2; return Act::Close; }
+            if (k == K_OK) { u.msg_result = u.modal_focus == 0 ? 1 : 2; return Act::Close; }
+            return Act::None;
+        }
+        if (k == K_OK || k == K_BACK) { u.msg_result = u.msg_buttons == 3 ? 3 : 1; return Act::Close; }
+        return Act::None;
+    }
     if (u.modal) {
         if (k == K_LEFT || k == K_RIGHT || k == K_UP || k == K_DOWN) u.modal_focus ^= 1;
         else if (k == K_BACK) u.modal = 0;
@@ -462,7 +469,8 @@ void save_values(const Ui& u) {
 // ---- drawing (Direct2D / DirectWrite, logical units: the panel is kW x kH) ----
 
 constexpr float kW = 980, kH = 700, kHead = 88, kFoot = 76, kTabW = 224, kRowH = 38, kRowStep = 41;
-constexpr u32 kAccent = 0xE89A2C, kAccentHi = 0xFFB547, kText = 0xECE8E1, kText2 = 0x9BA1A8, kText3 = 0x646A71, kDanger = 0xD9534F,
+// (accent: the RIG's cyan, as on the start screen; the earlier titles' overlay was amber)
+constexpr u32 kAccent = 0x3FBBD0, kAccentHi = 0x6FE0F2, kText = 0xE6EEF0, kText2 = 0x9BA1A8, kText3 = 0x646A71, kDanger = 0xD9534F,
               kTrack = 0x2B3036;
 
 ComPtr<ID2D1Factory> g_d2d;
@@ -703,6 +711,23 @@ void paint(ID2D1RenderTarget* rt, Ui& u) {
     rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     u.hits.clear();
     const D2D1_RECT_F panel{0, 0, kW, kH};
+    if (u.modal == 3) {  // a system message of the game: the box alone, over the dimmed picture
+        const D2D1_RECT_F box{kW / 2 - 330, kH / 2 - 130, kW / 2 + 330, kH / 2 + 130};
+        p.fill(box, col(0x15191D, .97f), 8);
+        p.frame(box, col(kAccent, .5f), 8);
+        p.fill({box.left + 10, box.top, box.right - 10, box.top + 3}, col(kAccent));
+        p.text(L"DEAD SPACE EXTRACTION", {box.left + 32, box.top + 20, box.right - 32, box.top + 40}, {L"Bahnschrift", 13, DWRITE_FONT_WEIGHT_SEMI_BOLD},
+               col(kAccent), DWRITE_TEXT_ALIGNMENT_LEADING, 3.f);
+        const float bottom = u.msg_buttons ? box.bottom - 80 : box.bottom - 24;
+        p.text(widen(u.msg_text), {box.left + 32, box.top + 52, box.right - 32, bottom}, {L"Segoe UI", 16}, col(kText), DWRITE_TEXT_ALIGNMENT_LEADING, 0, true);
+        if (u.msg_buttons == 1) {
+            button(p, u, {box.left + 32, box.bottom - 64, box.left + 232, box.bottom - 24}, L"YES", 0, u.modal_focus == 0, H_MODAL, 0);
+            button(p, u, {box.right - 232, box.bottom - 64, box.right - 32, box.bottom - 24}, L"NO", 1, u.modal_focus == 1, H_MODAL, 1);
+        } else if (u.msg_buttons) {
+            button(p, u, {box.right - 232, box.bottom - 64, box.right - 32, box.bottom - 24}, L"OK", 0, true, H_MODAL, 0);
+        }
+        return;
+    }
     p.gradient(panel, {0, 0}, {0, kH}, col(0x1A1F24, .96f), col(0x0C0E11, .97f), 10);
     rt->PushAxisAlignedClip({0, kH - kFoot, kW, kH}, D2D1_ANTIALIAS_MODE_ALIASED);  // footer: darker, the panel's round corners
     p.fill({0, kH - kFoot - 20, kW, kH}, col(0x000000, .28f), 10);
@@ -809,6 +834,8 @@ Act click(Ui& u, float x, float y) {
 }
 
 // ---- the window: a dimming layer over the game window's client area and the panel above it ----
+
+bool (*g_message_closed)() = nullptr;  // show_message: true once the game has closed its message (polled by the panel's timer)
 
 struct Window {
     HWND owner = nullptr, back = nullptr, wnd = nullptr;
@@ -960,9 +987,12 @@ LRESULT CALLBACK panel_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         }
         return 0;
     }
-    case WM_TIMER: poll_pad(*v); return 0;
+    case WM_TIMER:
+        if (u.modal == 3 && g_message_closed && g_message_closed()) { u.msg_result = 0; v->done = true; return 0; }  // the game closed its message
+        poll_pad(*v);
+        return 0;
     case WM_CLOSE:
-        act(*v, close_request(u));
+        act(*v, u.modal == 3 ? press(u, K_BACK) : close_request(u));
         present(*v);
         return 0;
     case WM_SETCURSOR: SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512))); return TRUE;
@@ -976,7 +1006,27 @@ LRESULT CALLBACK back_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     return DefWindowProcW(h, msg, w, l);
 }
 
+const Ui* g_preset = nullptr;  // show_message: the message for the window being opened (window thread)
+int g_message_result = 0;
+
 }  // namespace
+
+// A system message of the game (cellMsgDialog) over the game picture; window thread; returns the answer
+// (1 yes / ok, 2 no, 3 dismissed, 0 closed by the game or no window). The game keeps running meanwhile.
+int show_message(void* owner_hwnd, const std::string& text, int buttons, bool (*closed)()) {
+    g_message_closed = closed;
+    Ui preset;
+    preset.modal = 3;
+    preset.modal_focus = 0;
+    preset.msg_text = text;
+    preset.msg_buttons = buttons;
+    g_preset = &preset;
+    g_message_result = 0;
+    show_dialog(owner_hwnd);
+    g_preset = nullptr;
+    g_message_closed = nullptr;
+    return g_message_result;
+}
 
 void show_dialog(void* owner_hwnd) {
     if (g_dialog_open.exchange(true)) return;  // already open
@@ -1002,6 +1052,13 @@ void show_dialog(void* owner_hwnd) {
     Window v;
     v.owner = owner;
     init_ui(v.ui);
+    const bool message = g_preset != nullptr;
+    if (message) {
+        v.ui.modal = 3;
+        v.ui.modal_focus = g_preset->modal_focus;
+        v.ui.msg_text = g_preset->msg_text;
+        v.ui.msg_buttons = g_preset->msg_buttons;
+    }
     RECT c{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
     if (owner) {  // the game picture (in fullscreen too: owned windows stay above the game window)
         GetClientRect(owner, &c);
@@ -1045,7 +1102,7 @@ void show_dialog(void* owner_hwnd) {
     SetForegroundWindow(v.wnd);
     SetFocus(v.wnd);
     SetTimer(v.wnd, 1, 15, nullptr);  // the controller
-    log(Log::Info, "settings: window open (F10), %dx%d at scale %.2f", v.w, v.h, double(v.s));
+    if (!message) log(Log::Info, "settings: window open (F10), %dx%d at scale %.2f", v.w, v.h, double(v.s));
     MSG msg;
     while (!v.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (msg.message >= WM_KEYFIRST && msg.message <= WM_KEYLAST && msg.hwnd != v.wnd) msg.hwnd = v.wnd;  // keys are the panel's
@@ -1053,6 +1110,7 @@ void show_dialog(void* owner_hwnd) {
         DispatchMessageW(&msg);
     }
     KillTimer(v.wnd, 1);
+    g_message_result = v.ui.msg_result;
     g_win = nullptr;
     if (owner) EnableWindow(owner, TRUE);
     DestroyWindow(v.wnd);
@@ -1061,7 +1119,7 @@ void show_dialog(void* owner_hwnd) {
     DeleteDC(v.mem);
     DeleteObject(v.dib);
     if (owner) SetForegroundWindow(owner);
-    log(Log::Info, "settings: window closed (%s)", v.saved ? "saved" : "cancelled");
+    if (!message) log(Log::Info, "settings: window closed (%s)", v.saved ? "saved" : "cancelled");
     g_dialog_open = false;
 }
 
@@ -1082,12 +1140,13 @@ void render_preview(const std::string& out_dir, const std::string& background) {
         else bg.Reset();
     }
     struct Shot { const char* name; int tab, focus, modal; bool edit, pad, change; UINT w, h; };
-    const Shot shots[] = {{"display", 0, 0, 0, false, false, false, 1920, 1080},  {"picture", 1, 2, 0, false, false, true, 1920, 1080},
-                          {"input", 2, 1, 0, false, true, false, 1920, 1080},     {"input_ps", 2, 5, 0, false, true, false, 1920, 1080},
-                          {"sound", 3, 0, 0, false, false, false, 1920, 1080},    {"edit", 1, 8, 0, true, false, false, 1920, 1080},
-                          {"save_button", 0, 8, 0, false, false, true, 1920, 1080}, {"exit", 0, 6, 1, false, false, false, 1920, 1080},
+    const Shot shots[] = {{"display", 0, 0, 0, false, false, false, 1920, 1080},  {"picture", 1, 1, 0, false, false, true, 1920, 1080},
+                          {"performance", 2, 1, 0, false, true, false, 1920, 1080}, {"input_ps", 3, 1, 0, false, true, false, 1920, 1080},
+                          {"sound", 3, 0, 0, false, false, false, 1920, 1080},    {"edit", 1, 2, 0, true, false, false, 1920, 1080},
+                          {"save_button", 0, 7, 0, false, false, true, 1920, 1080}, {"exit", 0, 5, 1, false, false, false, 1920, 1080},
                           {"discard", 0, 0, 2, false, false, true, 1920, 1080},   {"display_4k", 0, 2, 0, false, false, false, 3840, 2160},
-                          {"window_720p", 1, 0, 0, false, false, false, 1280, 720}};
+                          {"window_720p", 1, 0, 0, false, false, false, 1280, 720}, {"message_notice", 0, 0, 3, false, false, false, 1280, 720},
+                          {"message_yesno", 0, 0, 3, false, false, false, 1920, 1080}};
     std::error_code ec;
     std::filesystem::create_directories(out_dir, ec);
     for (const Shot& sh : shots) {
@@ -1096,7 +1155,14 @@ void render_preview(const std::string& out_dir, const std::string& background) {
         u.tab = sh.tab, u.focus = sh.focus, u.modal = sh.modal, u.pad = sh.pad;
         if (std::string(sh.name) == "input_ps") u.pad_kind = 3;
         if (sh.change) step(u, rows_of(u.tab)[0], +1);
-        if (sh.edit) u.editing = true, u.edit = "0.3:12";
+        if (sh.edit) u.editing = true, u.edit = "0.3";
+        if (sh.modal == 3) {
+            const bool yn = std::string(sh.name) == "message_yesno";
+            u.modal_focus = 0;
+            u.msg_buttons = yn ? 1 : 0;
+            u.msg_text = yn ? "Do you want to overwrite the existing save data?"
+                            : "The game saves data automatically at certain points.\nDo not switch off the system when the HDD access indicator is flashing.";
+        }
         ComPtr<IWICBitmap> bmp;
         ComPtr<ID2D1RenderTarget> rt;
         const auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
@@ -1130,6 +1196,7 @@ void render_preview(const std::string& out_dir, const std::string& background) {
     }
 }
 #else
+int show_message(void*, const std::string&, int, bool (*)()) { return 0; }
 void show_dialog(void*) {}
 void render_preview(const std::string&, const std::string&) {}
 #endif

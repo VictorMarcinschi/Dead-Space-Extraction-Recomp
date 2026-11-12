@@ -352,3 +352,27 @@ is not compensated.
 
 **Later the same day (dse_visible05):** the logo movie was watched and heard in a window (picture, colours, sound
 level and sync judged right). Movies now play by default; `RFOM_SAIL_PLAY=0` skips them as before.
+
+## 2026-11-12 (evening): depth feedback draws, dialog window, start screen and settings overlay
+
+**Draws that sample the bound depth surface while writing it** (`rsx_d3d12.cpp`, the A8R8G8B8 read of a Z24S8
+surface): they were skipped ("sampling the bound depth surface while writing it"; five frame samples with one
+skipped draw each in a 30-minute run). They now read the depth-as-colour copy taken before the draw, as the
+same draws already did with depth writes off; the copy is stale again after each such draw, so each costs one
+conversion. `RFOM_DEPTH_FEEDBACK_SKIP=1` is the old behaviour. The two captures at hand replay pixel-identical
+(neither contains such a draw): **the new path itself has not run yet.**
+
+**System dialogs** (`cell_sysutil.cpp`, `settings.cpp`): `RFOM_MSGDIALOG_UI=1` shows a cellMsgDialog in the
+settings overlay's look over the dimmed picture. The dialog call queues it and posts to the game window; the
+window thread shows it (`settings::show_message`) and queues the game's callback with the answer (YES / NO,
+OK, or ESCAPE for a notice). A dialog without buttons (the autosave notice at boot, type 0x81) stays until the
+game closes it: the panel polls a "closed by the game" flag every 15 ms. Without a visible window, and without
+the switch, dialogs are answered at once as before. Looked at as preview images only.
+
+**Start screen and settings overlay.** The shader preparation screen is restyled (cyan on near-black,
+Bahnschrift, segment marks; the art is still the user's own PIC1 / ICON0). The F10 overlay's rows are this
+game's: frame rate in levels (`DSE_FPS`), resolution scale, fullscreen, v-sync, HDR, movies (`SAIL_PLAY`), edge
+smoothing, sharpening, anisotropic filtering, frame pacing (`VBLANK_LOCK`), sound thread priority, index cache,
+shader preparation, mouse pointer speed (`DSE_MOUSE_SENS`), dead zone, rumble, audio device. Rows that do not
+apply to this game (a 60 fps hook, MSAA, shadow, gamma and job-system options) are gone. Previews:
+`rfom --precompile-preview <png>` and `rfom --settings-preview <dir>`.

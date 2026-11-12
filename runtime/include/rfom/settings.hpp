@@ -15,6 +15,11 @@ namespace rfom::settings {
 void load(const std::string& user_root);
 void show_dialog(void* owner_hwnd);  // HWND; returns when the window is closed
 bool dialog_open();                  // keyboard / mouse / controller input and the cursor are the window's meanwhile
+// A system message of the game (cellMsgDialog) in the overlay's look over the game picture. Window thread;
+// returns when answered or closed: 1 yes / ok, 2 no, 3 dismissed, 0 closed by the game. buttons: 0 none (stays
+// until `closed` returns true), 1 YES / NO, 2 OK, 3 a notice the player dismisses. `closed` is polled every
+// 15 ms on the window thread: true once the game has closed the message itself.
+int show_message(void* owner_hwnd, const std::string& text, int buttons, bool (*closed)());
 std::string file_path();
 // rfom --settings-preview <dir> [--settings-preview-bg <png>]: the overlay in several states as
 // settings_*.png over the picture (or grey), without opening a window (checks of its look)
