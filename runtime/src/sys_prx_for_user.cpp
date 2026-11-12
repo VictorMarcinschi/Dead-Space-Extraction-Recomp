@@ -13,9 +13,13 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <atomic>
 #include <vector>
 
 namespace rfom::hle {
+
+extern std::atomic<bool> g_dse_ceiling60;        // (cell_gcm_sys.cpp)
+extern std::atomic<u32> g_dse_ceiling_rewrites;
 
 namespace {
 
@@ -370,8 +374,15 @@ void sys_game_process_exitspawn(PPUContext& ctx, u8* base) {
 }
 
 // sys_time_get_system_time() -> microseconds
-void sys_time_get_system_time(PPUContext& ctx, u8*) {
+void sys_time_get_system_time(PPUContext& ctx, u8* base) {
     static const auto t0 = Clock::now();
+    // Dead Space Extraction (cell_gcm_sys.cpp, dse_frame_rate; the flag is only set for that executable): its
+    // frame governor calls this right before it reads the frame-rate ceiling at 0x0064E86C, so the ceiling kept
+    // at 60 is written here, on the governor's own thread.
+    if (g_dse_ceiling60.load(std::memory_order_relaxed) && read_be32(base + 0x0064E86C) == 30) {
+        write_be32(base + 0x0064E86C, 60);
+        g_dse_ceiling_rewrites.fetch_add(1, std::memory_order_relaxed);
+    }
     ctx.r[3] = u64(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t0).count()) + 1000000;
 }
 

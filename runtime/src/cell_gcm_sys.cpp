@@ -30,6 +30,10 @@ namespace rfom::strace { extern std::atomic<u32> g_user_commands; }  // (sync_tr
 
 namespace rfom::hle {
 
+// Dead Space Extraction's frame-rate ceiling (dse_frame_rate below; the write in sys_time_get_system_time).
+std::atomic<bool> g_dse_ceiling60{false};      // keep the ceiling word at 60 where the game writes 30
+std::atomic<u32> g_dse_ceiling_rewrites{0};    // how often a 30 was replaced
+
 // The live view's rate (RFOM_FEED_FPS at start; RFOM_PAD_LIVE "feed=<fps>" during the run: tools/autoplay records the
 // owner's play at 10 a second while the owner has control, the bot's own runs keep 8).
 std::atomic<double> g_feed_fps{0.0};
@@ -690,14 +694,72 @@ void dse_frame_rate() {
     if (!app || !mem::is_committed(app + 0xC0)) return;
     u32 ceiling = read_be32(base + kDseFpsCeiling);
     const u32 floor = read_be32(base + kDseFpsFloor);
-    if (mode == 60 && ceiling == 30) {
+    // Fallback (RFOM_DSE_FPS_FALLBACK=0 off): a level that cannot keep 60 would sit between 30 and 60, which is
+    // uneven on a 60 Hz vblank (one 80 ms hitch on a busy PC left a run at 30-38 fps for its remaining 110 s).
+    // When the governor is below 60 at 40 of 120 flips, the game's own ceiling of 30 is restored for a hold
+    // time (20 s, doubled up to 160 s when 60 fails again within a minute of the retry), then 60 is tried again.
+    using clk = std::chrono::steady_clock;
+    static const bool fallback = [] { const char* e = std::getenv("RFOM_DSE_FPS_FALLBACK"); return !(e && *e == '0'); }();
+    //
+    // The game writes its ceiling again during a level's frames, and the governor reads it on the main thread
+    // right after a sys_time_get_system_time call, while this function runs on the FIFO thread: a 60 written
+    // only here lost that race whenever the FIFO thread was behind, and the governor then never rose again.
+    // So the write is also done inside that call (sys_prx_for_user.cpp) while g_dse_ceiling60 is set; its
+    // counter tells a level (the game keeps writing 30) from the front end (the game's own 60).
+    static bool holding = false;
+    static u32 win_n = 0, win_low = 0, hold_s = 20, fb_logs = 0, seen_rewrites = 0;
+    static clk::time_point hold_until{}, retry_at{};
+    if (holding && (ceiling != 30 || clk::now() >= hold_until)) {  // (ceiling changed: the game left the level)
+        holding = false;
+        retry_at = clk::now();
+        win_n = win_low = 0;
+        if (fb_logs++ < 40) log(Log::Info, "frame governor: trying 60 fps again");
+    }
+    g_dse_ceiling60.store(mode == 60 && !holding, std::memory_order_relaxed);
+    if (mode == 60 && ceiling == 30 && !holding) {
         static bool logged = false;
         if (!logged) log(Log::Info, "frame governor: the level's frame-rate ceiling stays at 60 (the game sets 30; RFOM_DSE_FPS=30 keeps the game's)");
         logged = true;
         write_be32(base + kDseFpsCeiling, 60);
         ceiling = 60;
+        g_dse_ceiling_rewrites.fetch_add(1, std::memory_order_relaxed);
     }
+    const u32 rewrites = g_dse_ceiling_rewrites.load(std::memory_order_relaxed);
+    const bool level = rewrites != seen_rewrites;  // the game wrote its 30 since the last flip
+    seen_rewrites = rewrites;
     const u32 fps = read_be32(base + app + 0xC0);
+    if (!level) win_n = win_low = 0;
+    if (level) {  // RFOM_DSE_FPS_LOG=1: what the governor did over each 600 level flips
+        static const bool stat_log = [] { const char* e = std::getenv("RFOM_DSE_FPS_LOG"); return e && *e == '1'; }();
+        static u32 n = 0, low = 0, lo = 60;
+        n++;
+        if (fps < 60) low++;
+        lo = std::min(lo, fps);
+        if (n == 600) {
+            if (stat_log) log(Log::Info, "frame governor: %u of 600 level flips below 60 fps (lowest %u)%s", low, lo, holding ? ", holding 30" : "");
+            n = low = 0;
+            lo = 60;
+        }
+    }
+    if (fallback && level && !holding && ceiling == 60 && fps <= 60) {
+        win_n++;
+        if (fps < 60) win_low++;
+        if (win_low >= 40) {
+            const auto now = clk::now();
+            hold_s = now - retry_at < std::chrono::seconds(60) && retry_at != clk::time_point{} ? std::min(hold_s * 2, 160u) : 20;
+            holding = true;
+            hold_until = now + std::chrono::seconds(hold_s);
+            g_dse_ceiling60.store(false, std::memory_order_relaxed);
+            write_be32(base + kDseFpsCeiling, 30);
+            ceiling = 30;
+            if (fb_logs++ < 40)
+                log(Log::Info, "frame governor: 60 fps not held (%u of the last %u flips below it, now %u): a steady 30 for %u s (RFOM_DSE_FPS_FALLBACK=0 off)",
+                    win_low, win_n, fps, hold_s);
+            win_n = win_low = 0;
+        } else if (win_n >= 120) {
+            win_n = win_low = 0;
+        }
+    }
     if (ceiling >= 20 && ceiling <= 60 && floor <= ceiling && fps > ceiling && fps <= 60) {
         static u32 logs = 0;
         if (logs++ < 6) log(Log::Info, "frame governor: %u fps -> the ceiling %u (RFOM_DSE_FPS=0 leaves it; =30 keeps the game's 30 in levels)", fps, ceiling);
