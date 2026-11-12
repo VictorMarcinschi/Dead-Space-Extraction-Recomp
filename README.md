@@ -47,10 +47,9 @@ Chapter 1, "Worlds Apart": the dig site, with the aiming reticle.
   level. The console runs levels at 30; `RFOM_DSE_FPS=30` keeps that.
 - **Saves.** The game creates a profile, writes its save (`NPEB00347-AUTO<n>`) into `userdata\` and loads it
   again on the next start.
-- **Movies are skipped by default.** The game's movie player (cellSail) is answered with empty sessions, so the
-  logo movie ends at once and the front end comes up. `RFOM_SAIL_PLAY=1` plays them: H.264 picture through
-  the decoder that ships with Windows, ATRAC3plus sound through FFmpeg's decoder. Off by default until it has
-  been watched in a window.
+- **Movies play.** The game's movie player (cellSail) is reimplemented: the PAMF files' H.264 picture goes
+  through the decoder that ships with Windows, their ATRAC3plus sound through FFmpeg's decoder. The logo movie
+  has been watched and heard; the outro movie has not been reached yet. `RFOM_SAIL_PLAY=0` skips movies.
 - **PlayStation Move and the PlayStation Eye** report "not connected"; the game is meant to be played with a
   controller (and later a mouse for aiming).
 - **One small game patch,** documented and switchable: the boot-time `VALID.EDAT` self-check counts as passed,
@@ -126,7 +125,7 @@ been tested.
   controller without a motion sensor, hold a stick click.
 - **Some draws are still skipped in the level** (a few per second): effects that read the depth buffer while it
   is being written.
-- **Movies are skipped** unless `RFOM_SAIL_PLAY=1` is set (see above); playback is checked in automated runs only.
+- **The outro movie is untested** (the logo movie plays; see above).
 - **System dialogs have no window yet**: their text goes to the log and they are answered automatically.
 - Only NPEB00347 version 01.00 is supported: the recompiled code and the game patch addresses are made for that
   executable.

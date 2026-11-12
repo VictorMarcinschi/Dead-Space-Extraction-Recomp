@@ -349,3 +349,6 @@ Checked headless (dse_movie04): 270 sound frames decoded, 2,141 blocks (11.4 s) 
 jump, decoded peak 1.14, mixer output peak 0.77 while the movie ran; 340 of 342 pictures shown. **Nobody has
 heard it yet**: level, channel order and sync still need a listening test. The decoder's start-up delay
 is not compensated.
+
+**Later the same day (dse_visible05):** the logo movie was watched and heard in a window (picture, colours, sound
+level and sync judged right). Movies now play by default; `RFOM_SAIL_PLAY=0` skips them as before.

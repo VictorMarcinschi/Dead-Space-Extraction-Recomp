@@ -2,8 +2,8 @@
 // Dead Space Extraction (NPEB00347, EngineX) plays its two PAMF movies (DATA_DSE/VG.PAM, OUTRO.PAM)
 // through it; 41 imports, the SDK sample player's shape.
 //
-// By default (and for the sound always) this is a player with no decoders; RFOM_SAIL_PLAY=1 plays the
-// picture (see Movie below). Without it every stream is accepted and "plays" as an empty session. The
+// Movies play by default (see Movie below); with RFOM_SAIL_PLAY=0 this is a player with no decoders and the
+// movies are skipped: every stream is accepted and "plays" as an empty session. The
 // player's events arrive in the order the real one sends them, so the game's own state machine runs:
 //   Boot        -> CALL_COMPLETED(BOOT, result 0, the caller's future), STATE_CHANGED(CLOSED)
 //   OpenStream  -> CALL_COMPLETED(OPEN_STREAM), STREAM_OPENED, STATE_CHANGED(OPENED)
@@ -55,7 +55,7 @@ constexpr u32 kCallBoot = 1, kCallOpenStream = 2, kCallStart = 10, kCallStop = 1
 constexpr u32 kStateClosed = 2, kStateOpened = 4, kStateRunning = 6;
 constexpr u32 CELL_SAIL_STREAM_PAMF = 0;
 
-// Real playback of the picture (RFOM_SAIL_PLAY=1; off by default until the owner has seen it). A worker thread
+// Real playback (the default since the logo movie was watched in a window, 2026-11-12; RFOM_SAIL_PLAY=0 skips movies). A worker thread
 // reads the PAMF file (an MPEG-2 program stream in 2048-byte packs after the header), splits the video
 // stream (PES 0xE0, H.264 with access unit delimiters) into access units and decodes them with
 // media::H264Decoder into a short queue of YUV 4:2:0 planar frames. cellSailGraphicsAdapterGetFrame (the game
@@ -119,7 +119,7 @@ std::map<u32, Player> g_players;  // by the guest CellSailPlayer address
 std::map<u32, GraphicsAdapter> g_graphics;  // by the guest CellSailGraphicsAdapter address
 
 bool sail_play() {
-    static const bool on = [] { const char* e = std::getenv("RFOM_SAIL_PLAY"); return e && e[0] == '1'; }();
+    static const bool on = [] { const char* e = std::getenv("RFOM_SAIL_PLAY"); return !(e && e[0] == '0'); }();
     return on;
 }
 
@@ -310,7 +310,7 @@ void cellSailPlayerInitialize(PPUContext& ctx, u8*) {
         g_players[player] = Player{u32(ctx.r[6]), u32(ctx.r[7])};
     }
     log(Log::Info, "cellSailPlayerInitialize(%08X): handler %08X arg %08X (%s)", player, u32(ctx.r[6]), u32(ctx.r[7]),
-        sail_play() ? "RFOM_SAIL_PLAY=1: movies play" : "movies are skipped; RFOM_SAIL_PLAY=1 plays them");
+        sail_play() ? "movies play; RFOM_SAIL_PLAY=0 skips them" : "RFOM_SAIL_PLAY=0: movies are skipped");
     ctx.r[3] = CELL_OK;
 }
 void cellSailPlayerFinalize(PPUContext& ctx, u8*) {
@@ -378,7 +378,7 @@ void cellSailPlayerOpenStream(PPUContext& ctx, u8*) {
     notify(ctx, player, kEvStateChanged, 0, kStateOpened, 0);
     ctx.r[3] = CELL_OK;
 }
-// cellSailPlayerStart(player, CellSailStartCommand*, u64 userParam): without RFOM_SAIL_PLAY the empty session
+// cellSailPlayerStart(player, CellSailStartCommand*, u64 userParam): with RFOM_SAIL_PLAY=0 the empty session
 // ends at once.
 void cellSailPlayerStart(PPUContext& ctx, u8* base) {
     const u32 player = u32(ctx.r[3]);
@@ -395,7 +395,7 @@ void cellSailPlayerStart(PPUContext& ctx, u8* base) {
             if (g != g_graphics.end()) ga = g->second;
         }
     }
-    // RFOM_SAIL_PLAY=1: the picture plays. The frame buffers come from the game's allocation callback
+    // The movie plays. The frame buffers come from the game's allocation callback
     // (funcs + 0xC: alloc(arg, size, count, u8** frames) returns the number of frames it filled in).
     std::shared_ptr<Movie> mv;
     if (sail_play() && ga.funcs) {
@@ -427,7 +427,7 @@ void cellSailPlayerStart(PPUContext& ctx, u8* base) {
     }
     if (mv) log(Log::Info, "cellSailPlayerStart(%08X): \"%s\" plays, %u frame buffers", player,
                 uri.c_str(), mv->buffer_count);
-    else log(Log::Info, "cellSailPlayerStart(%08X): \"%s\" ends at once (%s)", player, uri.c_str(), sail_play() ? "see above" : "RFOM_SAIL_PLAY=1 plays the picture");
+    else log(Log::Info, "cellSailPlayerStart(%08X): \"%s\" ends at once (%s)", player, uri.c_str(), sail_play() ? "see above" : "RFOM_SAIL_PLAY=0");
     notify(ctx, player, kEvCallCompleted, kCallStart, 0, user);
     notify(ctx, player, kEvStateChanged, 0, kStateRunning, 0);
     if (!mv) {
