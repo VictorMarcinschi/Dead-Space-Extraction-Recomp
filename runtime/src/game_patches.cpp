@@ -169,6 +169,15 @@ bool dse_paused() {
     return paused;
 }
 
+// Dead Space Extraction: 0 = front end (title screen, menus; also after "Quit To Main Menu"), 1 = a level is
+// running, 2 = the pause menu is up or a level is loading. From the paused word (dse_paused) and the app state
+// handler's byte at 0x0064EA18, which is 1 only while a level runs (dse_visible07: 0 / 0 in the front end before
+// and after a level, paused 0 / byte 1 in play, paused 1 / byte 0 in the pause menu and while loading). Read only.
+int dse_level_state() {
+    if (dse_paused()) return 2;
+    return mem::is_committed(0x0064EA18) && mem::base()[0x0064EA18] == 1 ? 1 : 0;
+}
+
 // game.self's movie player is polling a movie (R3 only; no other title has the hook).
 bool game_movie_playing() { return false; }
 

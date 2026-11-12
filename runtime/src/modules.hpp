@@ -197,5 +197,6 @@ bool pad_script_point(s32& x, s32& y);
 bool pad_pointer_delta(int& dx, int& dy);
 // Dead Space Extraction's pause menu (or one of its pages) is up (game_patches.cpp; false for other titles).
 bool dse_paused();
+int dse_level_state();  // 0 front end, 1 level running, 2 pause menu / loading
 
 } // namespace rfom::hle

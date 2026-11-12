@@ -1080,8 +1080,17 @@ void apply_kbm_bindings(PadState& s, bool focused, bool detached, std::chrono::s
         static std::string lvl;
         static u32 lt = 0;
         if (lt++ % 15 == 0) lvl = fs_last_level_pack();
-        gameplay = !lvl.empty();
-        paused = gameplay && dse_paused();
+        // ... and the game says a level is running or paused. A level file once opened says nothing after
+        // "Quit To Main Menu" (owner, 2026-11-12: back in the menus the left button fired instead of confirming
+        // and Enter no longer passed the title screen): the game's own state decides (dse_level_state).
+        const int st = lvl.empty() ? 0 : dse_level_state();
+        gameplay = st != 0;
+        paused = st == 2;
+        if (g_pad_log) {
+            static int was = -1;
+            if (st != was) log(Log::Info, "pad log: key layer: %s", st == 0 ? "front end (menu keys)" : st == 1 ? "level (game keys)" : "pause menu / loading (menu keys)");
+            was = st;
+        }
     }
     const double t = std::chrono::duration<double>(now - g_pad_epoch).count();
     if (int n = g_mouse_wheel.exchange(0); n && focused && !detached) {
@@ -1093,7 +1102,7 @@ void apply_kbm_bindings(PadState& s, bool focused, bool detached, std::chrono::s
     static std::string pack;
     static u32 tick = 0;
     if (!gameplay && tick++ % 15 == 0) pack = fs_last_level_pack();
-    const bool front = !gameplay && (pack.empty() || pack == "lobby");
+    const bool front = !gameplay && (pack.empty() || pack == "lobby" || pad_pointer_title());  // (pointer title: its level file stays the last one opened)
     int mx = 0, my = 0;  // bit 0: negative (left / forward), bit 1: positive
     for (KbmKey& k : g_kbm_keys) {
         const bool mouse = k.vk == VK_LBUTTON || k.vk == VK_RBUTTON || k.vk == VK_MBUTTON || k.vk == VK_XBUTTON1 ||

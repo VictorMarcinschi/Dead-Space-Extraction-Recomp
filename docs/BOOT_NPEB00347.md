@@ -376,3 +376,9 @@ smoothing, sharpening, anisotropic filtering, frame pacing (`VBLANK_LOCK`), soun
 shader preparation, mouse pointer speed (`DSE_MOUSE_SENS`), dead zone, rumble, audio device. Rows that do not
 apply to this game (a 60 fps hook, MSAA, shadow, gamma and job-system options) are gone. Previews:
 `rfom --precompile-preview <png>` and `rfom --settings-preview <dir>`.
+
+**Menu keys after "Quit To Main Menu" (seen in dse_visible07).** The key layer took "a level file was opened"
+as "in a level", which stays true after quitting: back in the menus the left button fired instead of
+confirming and Enter no longer sent START on the title screen. It now asks the game (`dse_level_state()`):
+the paused word (pause menu / loading) and the app state byte at 0x0064EA18, which is 1 only while a level
+runs and 0 in the front end before and after one. Built, not run yet.
