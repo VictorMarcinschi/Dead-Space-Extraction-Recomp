@@ -1,0 +1,82 @@
+Dead Space Extraction for Windows (static recompilation) - installation
+=======================================================================
+
+This package contains no part of the game. The install builds the game on your PC from YOUR OWN copy of
+Dead Space Extraction (PS3, Europe, NPEB00347, app version 01.00, from the Dead Space 2 Limited Edition disc).
+Nothing is downloaded from the internet except what you download yourself in section 1, and nothing is
+uploaded. Other regions or versions do not work: the recompiled code is made for this executable.
+
+
+1. What you need (all free)
+---------------------------
+Computer
+  - Windows 10 or 11, 64-bit, with a CPU that supports AVX2 (Intel Haswell / AMD Ryzen or newer).
+  - 16 GB of memory or more. 8 threads or more make the build faster.
+  - A DirectX 12 graphics card.
+  - About 20 GB of free space on the drive that holds this folder (the game copy is about 3.5 GB, the
+    build about 5 GB, more if you keep your own disc image too).
+
+Visual Studio 2022 or newer (Community edition is enough)  -  https://visualstudio.microsoft.com/
+  In the Visual Studio Installer choose the workload "Desktop development with C++", and under
+  "Individual components" add "C++ Clang tools for Windows" and "C++ CMake tools for Windows".
+  Already installed? Visual Studio Installer > Modify, and add whatever is missing.
+
+RPCS3  -  https://rpcs3.net  - used once, to decrypt the game's program (section 2).
+  It needs the PS3 system software installed in RPCS3: download PS3UPDAT.PUP from Sony's website
+      https://www.playstation.com/en-gb/support/hardware/ps3/system-software/
+  and install it in RPCS3 with File > Install Firmware.
+
+Your game
+  An extracted copy of your disc: a folder that contains PS3_GAME (the disc's files, decrypted).
+  Make it with the tool you already use for your disc image. This install does not read ISO files.
+
+
+2. Decrypt the game's program (once)
+------------------------------------
+The program on the disc (PS3_GAME\USRDIR\EBOOT.BIN) is encrypted. RPCS3 writes a decrypted copy:
+  1. Start RPCS3 (with the system software installed, see above).
+  2. Utilities > Decrypt PS3 Binaries, and choose PS3_GAME\USRDIR\EBOOT.BIN in your game folder.
+  3. RPCS3 writes EBOOT.elf next to it, in PS3_GAME\USRDIR.
+The install checks its SHA-1 (bff381d753083b5093bbef43e4a533c4aa21d58b). Any other file is refused.
+
+
+3. Installing
+-------------
+  1. Unpack this folder where you want the game to live, on a drive with enough space. A path with
+     spaces is fine. Keep the folder: the game runs from it.
+  2. Double-click install.cmd and follow the window. It asks you:
+       - Enter (to start),
+       - the folder that contains PS3_GAME (your extracted disc),
+       - Enter again after you decrypted EBOOT.elf, if it is not there yet.
+  3. The install shows each step as it goes:
+       [1/6] checks this PC (Visual Studio, free space)
+       [2/6] checks your game folder and EBOOT.elf, copies the game into gamedata\NPEB00347
+       [3/6] builds the tools
+       [4/6] translates the game to C++ (5-15 minutes)
+       [5/6] builds the game (20-60 minutes; the window is quiet while it works)
+       [6/6] writes play.cmd
+  4. When it says "Installed", start the game with play.cmd in this folder.
+
+If a step stops: the message says what is missing, and the full output of the tools is in the
+install_logs folder. Fix the problem and run install.cmd again.
+If the build runs out of memory: open install.cmd in Notepad, change  set "JOBS=3"  to  set "JOBS=1",
+and run it again (slower, but it needs less memory).
+
+
+4. Playing
+----------
+  - Start with play.cmd. The game runs in a window; full screen and the other settings are in the game's
+    own menus (and the F10 overlay).
+  - A controller works; so do the mouse and keyboard.
+  - Saves and settings are kept in the userdata folder next to play.cmd. Keep it when you update.
+  - The folders generated, generated_spu and install_logs are only needed for the install. The build
+    folder holds the game (build\rfom.exe) and must stay. Delete the others to free space; the install
+    makes them again if you run it once more.
+
+
+5. Notes
+--------
+  - The game is single-player. Online services and trophies are offline stubs.
+  - PlayStation Move and the PlayStation Eye camera are not supported.
+  - The program on your disc is recompiled on your PC with the hook list in tools\recomp\ (the patches
+    that change game code), so this build includes the patches of this version.
