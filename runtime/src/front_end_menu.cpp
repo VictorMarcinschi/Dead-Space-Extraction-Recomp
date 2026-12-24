@@ -119,7 +119,7 @@ std::string label_of(const Setting& s) {
 
 void save_settings() {
     std::ofstream o(g_settings_file, std::ios::trunc);
-    if (!o) { log(Log::Warn, "pc settings: cannot write %s", g_settings_file.string().c_str()); return; }
+    if (!o) { log(Log::Warn, "pc settings: cannot write %s", path_utf8(g_settings_file).c_str()); return; }
     o << "# Resistance 2 PC settings (main menu > PC SETTINGS). An RFOM_ environment variable of the\n"
          "# same setting, when set, overrides the value here.\n";
     for (const auto& s : g_settings) o << s.key << "=" << s.value << "\n";
@@ -964,7 +964,7 @@ void pc_settings_init(const fs::path& user) {
     g_vsync.store(find_setting("vsync")->value != 0);
     std::string all;
     for (const auto& s : g_settings) all += std::string(all.empty() ? "" : ", ") + s.key + "=" + std::to_string(s.value);
-    log(Log::Info, "pc settings (%s): %s", g_settings_file.string().c_str(), all.c_str());
+    log(Log::Info, "pc settings (%s): %s", path_utf8(g_settings_file).c_str(), all.c_str());
 }
 
 namespace {
@@ -1023,13 +1023,13 @@ void front_end_init(const fs::path& game, const fs::path& user) {
             for (const File& file : {File{"mainmenu.swf", patch_main_menu}, File{"bottombar.swf", patch_bottom_bar}}) {
                 const int i = pa.find(std::string("/scaleform/") + file.name);
                 auto data = i > 0 ? pa.read(i) : std::nullopt;
-                if (!data) { log(Log::Warn, "front end: %s not found in %s", file.name, archive.string().c_str()); continue; }
+                if (!data) { log(Log::Warn, "front end: %s not found in %s", file.name, path_utf8(archive).c_str()); continue; }
                 if (!file.patch(*data)) { log(Log::Warn, "front end: %s is not the expected BCES00226 file; left as it is", file.name); continue; }
                 if (!pa.replace(i, *data, *ov)) { log(Log::Warn, "front end: %s does not fit its psarc entry; left as it is", file.name); continue; }
                 patched++;
             }
         } else {
-            log(Log::Warn, "front end: cannot read %s; the game's own main menu", archive.string().c_str());
+            log(Log::Warn, "front end: cannot read %s; the game's own main menu", path_utf8(archive).c_str());
         }
     }
     if (!patched) return;

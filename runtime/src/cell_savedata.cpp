@@ -100,13 +100,13 @@ struct SaveDir {
         fs::remove_all(work, ec);
         fs::create_directories(work, ec);
         if (ec) {
-            log(Log::Warn, "cellSaveData: could not create %s: %s", work.string().c_str(), ec.message().c_str());
+            log(Log::Warn, "cellSaveData: could not create %s: %s", path_utf8(work).c_str(), ec.message().c_str());
             return false;
         }
         std::error_code missing;  // a new save has no directory yet: not an error
         if (!fresh && fs::is_directory(dir, missing)) fs::copy(dir, work, fs::copy_options::recursive, ec);
         working = !ec;
-        if (!working) log(Log::Warn, "cellSaveData: could not prepare %s: %s", work.string().c_str(), ec.message().c_str());
+        if (!working) log(Log::Warn, "cellSaveData: could not prepare %s: %s", path_utf8(work).c_str(), ec.message().c_str());
         return working;
     }
     bool commit() {
@@ -187,7 +187,7 @@ u32 file_op(u8* base, u32 fset, u32 fget, SaveDir& sd, Sfo& sfo, bool& modified,
         {
             std::fstream f(p, std::ios::in | std::ios::out | std::ios::binary);
             if (!f) {
-                log(Log::Warn, "cellSaveData(\"%s\"): could not open %s for writing", dir_name.c_str(), p.string().c_str());
+                log(Log::Warn, "cellSaveData(\"%s\"): could not open %s for writing", dir_name.c_str(), path_utf8(p).c_str());
                 return CELL_SAVEDATA_ERROR_ACCESS_ERROR;
             }
             u64 have = u64(fs::file_size(p, ec));
@@ -380,12 +380,12 @@ void auto_body(PPUContext& ctx, u8* base, const char* what, const std::string& d
     }
     if (modified) {
         if (!sd.begin_write(false) || !sfo.save(sd.work / "PARAM.SFO") || !sd.commit()) {
-            log(Log::Error, "%s(\"%s\"): could not write the save to %s", what, dir_name.c_str(), sd.dir.string().c_str());
+            log(Log::Error, "%s(\"%s\"): could not write the save to %s", what, dir_name.c_str(), path_utf8(sd.dir).c_str());
             sd.discard();
             ctx.r[3] = CELL_SAVEDATA_ERROR_ACCESS_ERROR;
             return;
         }
-        log(Log::Info, "%s(\"%s\"): saved to %s", what, dir_name.c_str(), sd.dir.string().c_str());
+        log(Log::Info, "%s(\"%s\"): saved to %s", what, dir_name.c_str(), path_utf8(sd.dir).c_str());
     }
     ctx.r[3] = CELL_OK;
 }

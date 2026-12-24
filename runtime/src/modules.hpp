@@ -190,6 +190,11 @@ bool sfo_load(const std::filesystem::path& path);
 std::string sfo_string(const std::string& key, const std::string& fallback = {});
 u32 sfo_int(const std::string& key, u32 fallback = 0);
 bool fs_hdd_game();          // PARAM.SFO CATEGORY "HG": installed in /dev_hdd0/game/<TITLE_ID>
+// A path for the log. path::string() throws when the path has characters outside the system's code page.
+inline std::string path_utf8(const std::filesystem::path& p) {
+    const auto s = p.u8string();
+    return std::string(reinterpret_cast<const char*>(s.data()), s.size());
+}
 std::string fs_boot_path();  // argv[0] of the booted program
 // RFOM_PAD_SCRIPT / RFOM_PAD_LIVE "a-b:point=x/y": the pointer target (display pixels) held right now.
 bool pad_script_point(s32& x, s32& y);
