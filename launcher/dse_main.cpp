@@ -36,10 +36,10 @@ namespace {
 constexpr char kTitleId[] = "NPEB00347";
 constexpr char kEbootSha1[] = "bff381d753083b5093bbef43e4a533c4aa21d58b";
 constexpr char kHelpUrl[] = "https://github.com/VictorMarcinschi/Dead-Space-Extraction-Recomp#what-you-need";
-constexpr unsigned long long kBuildSpace = 4ull << 30;  // work folder at its largest, with a margin
+constexpr unsigned long long kBuildSpace = 1ull << 30;  // the work folder stays under 0.5 GB
 
 // Exit codes (1 to 125, not 3, 5 or 9: a crash can look like those).
-enum : int { kOk = 0, kFailed = 1, kUsage = 2, kWrongInput = 10, kNoTools = 11, kNoSpace = 12, kNotBuilt = 20 };
+enum : int { kOk = 0, kFailed = 1, kUsage = 2, kWrongInput = 10, kNoTools = 11, kNoSpace = 12, kBadFolder = 13, kNotBuilt = 20 };
 
 HANDLE g_out = nullptr;
 bool g_out_console = false;
@@ -398,6 +398,12 @@ int prepare(const fs::path& install, const fs::path& data, const fs::path& picke
         say("The folder src is missing next to this program. Unpack the whole release again.");
         return kFailed;
     }
+    // CMake and Visual Studio's own scripts fail with these in a path.
+    if ((src.wstring() + work.wstring()).find_first_of(L"&^%!()") != std::wstring::npos) {
+        say("The game can't be built in a folder with & ^ % ! ( or ) in its path: " + utf8(install.wstring()));
+        say("Move it to a folder without those characters, then press Set Up again.");
+        return kBadFolder;
+    }
     fs::remove_all(work, ec);  // a run that was cancelled
 
     progress(0.0, "Checking your copy of the game");
@@ -450,7 +456,8 @@ int prepare(const fs::path& install, const fs::path& data, const fs::path& picke
     fs::remove(stamp, ec);
     fs::create_directories(work, ec);
     const std::wstring jobs = std::to_wstring(compile_jobs());
-    const std::wstring gen = (work / "generated").generic_wstring(), gen_spu = (work / "generated_spu").generic_wstring();
+    // Inside the build folder: CMake names the objects of sources elsewhere after their full path.
+    const std::wstring gen = (work / "build" / "generated").generic_wstring(), gen_spu = (work / "build" / "generated_spu").generic_wstring();
     // The recompilers get paths relative to the work folder: a player's folder may hold characters outside
     // the system's code page.
     const std::wstring elf = L"..\\game\\PS3_GAME\\USRDIR\\EBOOT.elf";
@@ -467,12 +474,12 @@ int prepare(const fs::path& install, const fs::path& data, const fs::path& picke
         return failed("Building the tools", log);
 
     progress(0.14, "Translating the game's program");
-    if (run_lines({(work / "build" / "rfom-recomp.exe").wstring(), L"--elf", elf, L"--out", L"generated", L"--config",
+    if (run_lines({(work / "build" / "rfom-recomp.exe").wstring(), L"--elf", elf, L"--out", L"build\\generated", L"--config",
                    rel_src + L"\\tools\\recomp\\hooks_NPEB00347.txt"}, work, tools.env_block, nullptr))
         return failed("Translating the game's program", log);
     progress(0.18, "Translating the game's SPU programs");
     if (run_lines({(work / "build" / "rfom-spurecomp.exe").wstring(), L"--elf", elf, L"--images",
-                   rel_src + L"\\tools\\spurecomp\\images_NPEB00347.txt", L"--out", L"generated_spu"}, work, tools.env_block, nullptr))
+                   rel_src + L"\\tools\\spurecomp\\images_NPEB00347.txt", L"--out", L"build\\generated_spu"}, work, tools.env_block, nullptr))
         return failed("Translating the game's SPU programs", log);
 
     progress(0.19, "Compiling the game");
