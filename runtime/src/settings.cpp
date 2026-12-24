@@ -161,7 +161,7 @@ bool write_file(const std::filesystem::path& path, const std::map<std::string, s
     std::ofstream out(path, std::ios::trunc);
     if (!out) return false;
     out << "# Dead Space Extraction (rfom) settings. KEY=value, one per line; the keys are the RFOM_* switches\n"
-           "# without the prefix (see CLAUDE.md). An RFOM_* variable in the environment wins.\n"
+           "# without the prefix (see README.md). An RFOM_* variable in the environment wins.\n"
            "# Edited by the F10 settings window; most settings apply at the next start.\n";
     for (const Setting& s : kSettings) {
         auto it = values.find(s.key);

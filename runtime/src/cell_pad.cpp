@@ -895,7 +895,7 @@ void write_default_bindings(const std::string& path) {
     FILE* f = std::fopen(path.c_str(), "w");
     if (!f) return;
     std::fprintf(f,
-                 "# Resistance 2 keyboard / mouse bindings: action = key, key, ...  (\"none\" = unbound)\n"
+                 "# Dead Space Extraction keyboard / mouse bindings: action = key, key, ...  (\"none\" = unbound)\n"
                  "# Delete this file to get the defaults back. Keys: A-Z 0-9 Space Enter Esc Tab Backspace\n"
                  "# Shift LShift RShift Ctrl LCtrl RCtrl Alt LAlt RAlt CapsLock Up Down Left Right Insert\n"
                  "# Delete Home End PageUp PageDown F2 F3 F4 F8 F10 Num0-Num9 Minus Equals LBracket RBracket\n"
