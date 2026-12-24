@@ -1,0 +1,162 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Dead Space Extraction Recomp",
+  "repo": "VictorMarcinschi/Dead-Space-Extraction-Recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Dead Space Extraction game folder for PS3 (Europe, NPEB00347), with EBOOT.elf in USRDIR",
+      "help": "The folder with PARAM.SFO and USRDIR. Make EBOOT.elf from your own EBOOT.BIN with RPCS3 (Utilities, Decrypt PS3 Binaries) and leave it next to EBOOT.BIN.",
+      "formats": [{ "type": "folder" }],
+      "check": { "ids": ["NPEB00347"] }
+    }
+  ],
+  "prepare": {
+    "program": ["DeadSpaceExtraction.exe"],
+    "args": ["--prepare", "--game={input:game}", "--data", "{data}"],
+    "label": "Builds the game on your PC from your copy",
+    "done": ["{data}/build/rfom.exe", "{data}/build/built.txt"],
+    "keeps_copy": true
+  },
+  "start": {
+    "program": ["DeadSpaceExtraction.exe"],
+    "args": ["--data", "{data}"]
+  },
+  "config": [
+    { "id": "main", "format": "ini", "file": [{ "path": "{data}/user/settings.ini" }] }
+  ],
+  "settings": [
+    {
+      "id": "fps",
+      "label": "Frame Rate in Levels",
+      "group": "Display",
+      "help": "The console runs levels at 30. Game speed is the same at 60.",
+      "choices": [
+        { "label": "30 FPS", "set": { "DSE_FPS": "30" } },
+        { "label": "60 FPS", "set": { "DSE_FPS": "60" } }
+      ],
+      "defaults": { "DSE_FPS": "60" }
+    },
+    {
+      "id": "resolution",
+      "label": "Resolution",
+      "group": "Display",
+      "help": "What the game draws at. 720p is the console's own.",
+      "choices": [
+        { "label": "720p", "set": { "RES_SCALE": "1" } },
+        { "label": "1440p", "set": { "RES_SCALE": "2" } },
+        { "label": "4K", "set": { "RES_SCALE": "3" } },
+        { "label": "5K", "set": { "RES_SCALE": "4" } }
+      ],
+      "defaults": { "RES_SCALE": "1" }
+    },
+    {
+      "id": "fullscreen",
+      "label": "Fullscreen",
+      "group": "Display",
+      "help": "F11 or Alt+Enter switches while playing.",
+      "choices": [
+        { "label": "Off", "set": { "FULLSCREEN": "0" } },
+        { "label": "On", "set": { "FULLSCREEN": "1" } }
+      ],
+      "defaults": { "FULLSCREEN": "0" }
+    },
+    {
+      "id": "vsync",
+      "label": "V-Sync",
+      "group": "Display",
+      "choices": [
+        { "label": "Off", "set": { "VSYNC": "0" } },
+        { "label": "On", "set": { "VSYNC": "1" } }
+      ],
+      "defaults": { "VSYNC": "0" }
+    },
+    {
+      "id": "hdr",
+      "label": "HDR",
+      "group": "Display",
+      "help": "Needs an HDR display with HDR switched on in Windows.",
+      "choices": [
+        { "label": "Off", "set": { "HDR": "0" } },
+        { "label": "On", "set": { "HDR": "1" } }
+      ],
+      "defaults": { "HDR": "0" }
+    },
+    {
+      "id": "edge_smoothing",
+      "label": "Edge Smoothing",
+      "group": "Picture",
+      "help": "Smooths jagged edges.",
+      "choices": [
+        { "label": "Off", "set": { "POSTAA": "0" } },
+        { "label": "On", "set": { "POSTAA": "1" } }
+      ],
+      "defaults": { "POSTAA": "0" }
+    },
+    {
+      "id": "anisotropic",
+      "label": "Anisotropic Filtering",
+      "group": "Picture",
+      "help": "Sharper textures on floors and walls seen at an angle.",
+      "choices": [
+        { "label": "Off", "set": { "ANISO": "0" } },
+        { "label": "2x", "set": { "ANISO": "2" } },
+        { "label": "4x", "set": { "ANISO": "4" } },
+        { "label": "8x", "set": { "ANISO": "8" } },
+        { "label": "16x", "set": { "ANISO": "16" } }
+      ],
+      "defaults": { "ANISO": "0" }
+    },
+    {
+      "id": "movies",
+      "label": "Movies",
+      "group": "Picture",
+      "help": "Skip goes straight to the title screen.",
+      "choices": [
+        { "label": "Play", "set": { "SAIL_PLAY": "1" } },
+        { "label": "Skip", "set": { "SAIL_PLAY": "0" } }
+      ],
+      "defaults": { "SAIL_PLAY": "1" }
+    },
+    {
+      "id": "mouse_speed",
+      "label": "Mouse Pointer Speed",
+      "group": "Controls",
+      "slider": { "key": "DSE_MOUSE_SENS", "min": 0.1, "max": 5, "step": 0.1, "format": "%.1f" },
+      "defaults": { "DSE_MOUSE_SENS": "1.0" }
+    },
+    {
+      "id": "rumble",
+      "label": "Controller Rumble",
+      "group": "Controls",
+      "help": "0 turns rumble off.",
+      "slider": { "key": "RUMBLE", "min": 0, "max": 1, "step": 0.1, "format": "%.1f" },
+      "defaults": { "RUMBLE": "1.0" }
+    }
+  ],
+  "saves": ["{data}/user/dev_hdd0", "{data}/user/settings.ini", "{data}/user/keybindings.txt"],
+  "folders": {
+    "game": [{ "path": "{data}/game" }],
+    "logs": [{ "path": "{data}/logs" }],
+    "user": [{ "path": "{data}/user" }]
+  },
+  "actions": [
+    { "id": "user", "label": "Open Saves and Settings Folder", "open": "user" },
+    { "id": "logs", "label": "Open Logs Folder", "open": "logs" }
+  ],
+  "exit_codes": {
+    "20": "The game isn't built yet. Press Set Up on the game's page."
+  },
+  "system": {
+    "windows": { "version": "10" },
+    "minimum": {
+      "os": "Windows 10 or 11, 64-bit",
+      "cpu": "A processor with AVX2",
+      "cpu_features": ["avx2"],
+      "gpu": "A graphics card with Direct3D 12",
+      "storage": "10 GB"
+    },
+    "notes": "The game is built on your PC from your own copy. That needs Visual Studio or its Build Tools, with Desktop development with C++ and C++ Clang tools for Windows."
+  }
+}
