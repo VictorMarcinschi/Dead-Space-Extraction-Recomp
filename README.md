@@ -1,5 +1,7 @@
 # Dead Space Extraction Recomp
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 A native Windows build of **Dead Space Extraction** (PlayStation 3, 2010; Visceral Games and Eurocom), made by
 statically recompiling the game's own PowerPC and SPU code into C++ and compiling that into a Windows executable.
 There is no emulator underneath: the game's code runs as x86-64 code, the PS3's system libraries are
@@ -15,6 +17,27 @@ Edition (disc BLES01040, "Bonus Content").
 **Status: work in progress.** The game boots through its menus, creates and loads a save, and the first chapter
 has been played by hand with keyboard and mouse at 60 frames per second; nothing beyond it has been tested. See
 [Status and known issues](#status-and-known-issues).
+
+## How to play
+
+You need your own copy of the game for PS3 (Europe, NPEB00347), a decrypted `EBOOT.elf` made from it and a C++
+compiler on your PC: see [What you need](#what-you-need).
+
+1. Put `EBOOT.elf` next to `EBOOT.BIN` in your game folder's `USRDIR`.
+2. With [RecompLauncher](https://recomplauncher.com): choose your game folder (the one with `PARAM.SFO` and
+   `USRDIR`) and press Set Up, then Play. The release carries a `recomplauncher.json`, which the launcher reads.
+3. Without it: unpack the zip from the Releases page anywhere and run, in that folder,
+
+   ```bat
+   start /wait DeadSpaceExtraction.exe --prepare --game="D:\path\to\your\game folder"
+   ```
+
+   Then start `DeadSpaceExtraction.exe`.
+
+The setup copies your game (3.5 GB) and builds `rfom.exe` from it once, on your PC; later releases build it again
+from that copy. Everything the game and the setup write (saves, settings, logs, the build) is in one folder,
+`recompdata` next to the program; `--data <folder>` or the `RECOMPLAUNCHER_DATA` variable moves it.
+`DeadSpaceExtraction.exe` itself contains no game code. To uninstall, delete the folder.
 
 ## Screenshots
 
@@ -144,7 +167,8 @@ and `BOOT_NPEB00347.md` (every boot step, the cause and the fix, in order).
 | Path | What |
 |---|---|
 | `runtime/` | the PS3 underneath: Lv-2 kernel, cell* libraries, SPURS, audio, input, RSX -> Direct3D 12 renderer |
-| `launcher/` | the executable's entry point |
+| `launcher/` | the entry points: `rfom.exe` (`main.cpp`) and the program a release ships (`dse_main.cpp`) |
+| `tools/installer/` | `make_release.ps1`, the release zip; `recomplauncher.json` at the top of the repository describes it to RecompLauncher |
 | `tools/recomp/` | `rfom-recomp`, the PPU recompiler; `hooks_NPEB00347.txt`, the game patches |
 | `tools/spurecomp/` | `rfom-spurecomp`, the SPU recompiler; `images_NPEB00347.txt`, the SPU program list |
 | `tools/discdec/` | `rfom-discdec`, the disc image extractor |

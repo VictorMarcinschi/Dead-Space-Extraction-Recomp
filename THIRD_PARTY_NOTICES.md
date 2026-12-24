@@ -10,7 +10,7 @@ in the repository, and the tools the project is built and developed with, with t
 | **SDL 3.4.18** (Simple DirectMedia Layer), © Sam Lantinga and contributors | `third_party/SDL3/` | controller input (gamepad API, hot-plug, rumble, motion) | zlib, `third_party/SDL3/LICENSE.txt` |
 | **HIDAPI** (inside SDL), © Alan Ott, Signal 11 Software and contributors | `third_party/SDL3/src/hidapi/` | USB / Bluetooth HID controllers | used under its BSD-style license option, `third_party/SDL3/src/hidapi/LICENSE-bsd.txt` (also offered under GPL-3.0 and the original HIDAPI license) |
 | **liba52 0.7.4** (a52dec), © Aaron Holtzman and Michel Lespinasse | `third_party/liba52/` | AC3 audio decoding for cellAdec | **GPL-2.0-or-later**, `third_party/liba52/COPYING` |
-| **FFmpeg's ATRAC3 / ATRAC3plus decoders** (libavcodec), © Maxim Poliakovski and the FFmpeg developers, as the standalone extraction `at3_standalone` made by the PPSSPP project | `third_party/at3_standalone/` | ATRAC3plus sound of the game's movies (cellSail) | **LGPL-2.1-or-later**, stated in each source file's header; license text: <https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt> |
+| **FFmpeg's ATRAC3 / ATRAC3plus decoders** (libavcodec), © Maxim Poliakovski and the FFmpeg developers, as the standalone extraction `at3_standalone` made by the PPSSPP project | `third_party/at3_standalone/` | ATRAC3plus sound of the game's movies (cellSail) | **LGPL-2.1-or-later**, stated in each source file's header; license text: `third_party/at3_standalone/COPYING.LGPLv2.1` |
 
 Each folder has a `README.rfom.md` with the exact release, download and SHA-256 it was taken from and what was
 changed (nothing in the library code).
@@ -18,7 +18,8 @@ changed (nothing in the library code).
 **liba52 and the GPL.** liba52 is linked statically into `rfom.exe`. The MIT license of this project's own
 files is compatible with that, but an executable that contains liba52 is a combined work under
 GPL-2.0-or-later: whoever distributes such a binary must offer its complete source under the GPL. The project
-does not distribute binaries.
+does not distribute `rfom.exe`: it is built on the user's PC. The `DeadSpaceExtraction.exe` in a release contains none
+of the third-party code above; in the release zip the paths above are under `src/`.
 
 ## Tools used to build and develop the project
 
