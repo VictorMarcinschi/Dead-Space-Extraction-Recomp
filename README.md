@@ -32,7 +32,7 @@ compiler on your PC: see [What you need](#what-you-need).
    start /wait DeadSpaceExtraction.exe --prepare --game="D:\path\to\your\game folder"
    ```
 
-   Then start `DeadSpaceExtraction.exe`.
+   Then start `DeadSpaceExtraction.exe`. The folder's path must not contain `& ^ % ! ( )`.
 
 The setup copies your game (3.5 GB) and builds `rfom.exe` from it once, on your PC; later releases build it again
 from that copy. Everything the game and the setup write (saves, settings, logs, the build) is in one folder,
