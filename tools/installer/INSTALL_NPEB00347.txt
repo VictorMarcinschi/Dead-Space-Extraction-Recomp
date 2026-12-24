@@ -20,6 +20,7 @@ Visual Studio 2022 or newer (Community edition is enough)  -  https://visualstud
   In the Visual Studio Installer choose the workload "Desktop development with C++", and under
   "Individual components" add "C++ Clang tools for Windows" and "C++ CMake tools for Windows".
   Already installed? Visual Studio Installer > Modify, and add whatever is missing.
+  Visual Studio is needed only to build. Once the game is built, play.cmd does not need it.
 
 RPCS3  -  https://rpcs3.net  - used once, to decrypt the game's program (section 2).
   It needs the PS3 system software installed in RPCS3: download PS3UPDAT.PUP from Sony's website
@@ -40,41 +41,67 @@ The program on the disc (PS3_GAME\USRDIR\EBOOT.BIN) is encrypted. RPCS3 writes a
 The install checks its SHA-1 (bff381d753083b5093bbef43e4a533c4aa21d58b). Any other file is refused.
 
 
-3. Installing
--------------
+3. Installing (the wizard)
+--------------------------
   1. Unpack this folder where you want the game to live, on a drive with enough space. A path with
      spaces is fine. Keep the folder: the game runs from it.
-  2. Double-click install.cmd and follow the window. It asks you:
-       - Enter (to start),
-       - the folder that contains PS3_GAME (your extracted disc),
-       - Enter again after you decrypted EBOOT.elf, if it is not there yet.
-  3. The install shows each step as it goes:
+  2. Double-click install.cmd. It is a wizard: it shows the choices and asks for each thing it needs.
+     - New install: choose 1 (Install). Then enter the folder that contains PS3_GAME.
+       Your files are copied into this folder (gamedata\NPEB00347), so nothing stays outside it.
+     - Interrupted install: the wizard says which steps are finished and offers to resume from the
+       next one (2 starts over, keeping your game copy).
+  3. The wizard shows each step as it goes:
        [1/6] checks this PC (Visual Studio, free space)
        [2/6] checks your game folder and EBOOT.elf, copies the game into gamedata\NPEB00347
        [3/6] builds the tools
-       [4/6] translates the game to C++ (5-15 minutes)
-       [5/6] builds the game (20-60 minutes; the window is quiet while it works)
+       [4/6] translates the game to C++ (5-15 minutes the first time)
+       [5/6] builds the game (the window is quiet while it works; the log shows progress)
        [6/6] writes play.cmd
   4. When it says "Installed", start the game with play.cmd in this folder.
 
-If a step stops: the message says what is missing, and the full output of the tools is in the
-install_logs folder. Fix the problem and run install.cmd again.
+The log: every run writes install_logs\install_<date and time>.log with each step and the full output
+of every tool. If a step stops, the window says which step and why, and the log has the details.
+
+Resume: install_state.txt records the steps that finished. Run install.cmd again and it continues at the
+first unfinished step; finished steps are skipped only when their files are still there. Nothing is lost
+when a step stops.
+
 If the build runs out of memory: open install.cmd in Notepad, change  set "JOBS=3"  to  set "JOBS=1",
 and run it again (slower, but it needs less memory).
 
 
 4. Playing
 ----------
-  - Start with play.cmd. The game runs in a window; full screen and the other settings are in the game's
-    own menus (and the F10 overlay).
+  - Start with play.cmd, or with install.cmd (choose 1, Play). The game runs in a window; full screen and
+    the other settings are in the game's own menus (and the F10 overlay).
   - A controller works; so do the mouse and keyboard.
-  - Saves and settings are kept in the userdata folder next to play.cmd. Keep it when you update.
-  - The folders generated, generated_spu and install_logs are only needed for the install. The build
-    folder holds the game (build\rfom.exe) and must stay. Delete the others to free space; the install
-    makes them again if you run it once more.
+  - Saves and settings are kept in the userdata folder in this folder. Keep it when you update.
 
 
-5. Notes
+5. Moving the game to another PC
+--------------------------------
+Everything the game needs is inside this folder: your copy of the game (gamedata), the built game (build),
+the saves and settings (userdata), and play.cmd. No path outside the folder is stored, so you do not have
+to search for files elsewhere:
+  1. Copy the whole folder to the other PC (a USB disk or network share is fine; it is about 12 GB).
+  2. Double-click play.cmd. If the game starts, you are done.
+  3. If it does not start, double-click install.cmd and choose 2 (Check and repair). The wizard
+     rebuilds what is missing. Visual Studio is needed for that, see section 1.
+  If the game reports a missing DLL (for example vcruntime140.dll), install the Microsoft Visual C++
+  Redistributable (x64) from Microsoft's website, then try again.
+
+
+6. Uninstalling
+---------------
+Double-click uninstall.cmd (or choose 3 in install.cmd). It asks before it removes anything:
+  - your copy of the game files (gamedata), about 3.5 GB, default: keep;
+  - your saves and settings (userdata), default: keep;
+  - the whole folder, installer files included, default: keep.
+It always removes the built game (build, generated, generated_spu, play.cmd) and the resume record.
+The install logs stay, unless you delete the whole folder.
+
+
+7. Notes
 --------
   - The game is single-player. Online services and trophies are offline stubs.
   - PlayStation Move and the PlayStation Eye camera are not supported.

@@ -27,6 +27,7 @@ $files = @($files) + @()
 $extra = @{
     'install.cmd'  = 'tools\installer\install_NPEB00347.cmd'
     'INSTALL.txt'  = 'tools\installer\INSTALL_NPEB00347.txt'
+    'uninstall.cmd' = 'tools\installer\uninstall_NPEB00347.cmd'
 }
 
 $out = Join-Path $Repo 'package'
@@ -39,6 +40,7 @@ if (Test-Path $zip) { Remove-Item -Force $zip }
 foreach ($rel in $files) {
     $src = Join-Path $Repo ($rel -replace '/', '\')
     $dst = Join-Path $dir ($rel -replace '/', '\')
+    if (-not (Test-Path -LiteralPath $src)) { Write-Host "skipped (tracked, but missing in the working tree): $rel" -ForegroundColor Yellow; continue }
     New-Item -ItemType Directory -Force (Split-Path -Parent $dst) | Out-Null
     Copy-Item -LiteralPath $src -Destination $dst
 }
