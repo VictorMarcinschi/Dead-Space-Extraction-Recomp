@@ -458,7 +458,7 @@ void Worker::run() {
     bool raised = false;
     for (;;) {
         int wid;
-        bool probe = false;
+        bool probe = false, in_taskset = false;
 #ifdef _WIN32
         if (!raised && s->urgent.load(std::memory_order_relaxed)) {
             raised = true;
@@ -487,6 +487,8 @@ void Worker::run() {
                 if (index == 0) spurs_stats(*s);
                 continue;
             }
+            // (cellSpursJoinTaskset waits for these before it frees the taskset)
+            if (s->taskset_of_wid[wid]) in_taskset = true, s->taskset_users[wid].fetch_add(1, std::memory_order_acq_rel);
         }
         strace::ev('K', nullptr, u32(wid), index);
         const u64 executed0 = spu->executed;
@@ -500,6 +502,7 @@ void Worker::run() {
         spu::LineLock ll(s->addr);
         u8& cur = B()[s->addr + SP_CUR_CONTENTION + wid];
         if (cur & 0xF) cur = u8(cur - 1);
+        if (in_taskset) s->taskset_users[wid].fetch_sub(1, std::memory_order_acq_rel);
     }
     spu::unregister_spu(spu.get());
 }

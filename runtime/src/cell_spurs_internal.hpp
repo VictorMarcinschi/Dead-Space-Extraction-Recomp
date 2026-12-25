@@ -108,6 +108,7 @@ struct Spurs {
     u32 exception_handler = 0, exception_arg = 0;
     bool disabled[kMaxWorkloads] = {};  // workloads that faulted
     u32 taskset_of_wid[kMaxWorkloads] = {};  // HLE taskset workloads: the CellSpursTaskset address
+    std::atomic<u32> taskset_users[kMaxWorkloads] = {};  // workers between selecting a taskset workload and leaving it
     u32 wkl_name_class[kMaxWorkloads] = {}, wkl_name_instance[kMaxWorkloads] = {};  // guest strings (cellSpursGetWorkloadInfo)
     u8 next_unique = 1;
     u32 ready_logs = 0;

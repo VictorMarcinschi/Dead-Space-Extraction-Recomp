@@ -355,6 +355,7 @@ void taskset_dispatch(Worker& w, int wid, u32 tsaddr) {
             ts.dispatches++;
         }
         w.running_task.store(int(task), std::memory_order_release);
+        bool exited = false;
 
         // Load or restore the task
         u32 entry = 0, lowest = kTaskTop;
@@ -419,6 +420,7 @@ void taskset_dispatch(Worker& w, int wid, u32 tsaddr) {
                         }
                     }
                     destroy_task(ts, task);
+                    exited = true;
                     goto next_task;
                 }
                 case SYS_YIELD: {
@@ -554,6 +556,10 @@ void taskset_dispatch(Worker& w, int wid, u32 tsaddr) {
         }
     next_task:
         w.running_task.store(-1, std::memory_order_release);
+        // RFOM_SPURS_EXIT_DELAY_US=<n> (test of cellSpursJoinTaskset's wait): this worker lingers in the taskset after
+        // a task's exit, when the game may already join and free it.
+        static const int linger = [] { const char* e = std::getenv("RFOM_SPURS_EXIT_DELAY_US"); return e ? std::atoi(e) : 0; }();
+        if (RFOM_UNLIKELY(linger > 0) && exited) precise_sleep_for(std::chrono::microseconds(linger));
     }
 }
 
@@ -876,18 +882,42 @@ void cellSpursJoinTaskset(PPUContext& ctx, u8* base) {
         }
         precise_sleep_for(std::chrono::microseconds(200));
     }
+    // The last task is marked done before its worker leaves the taskset (it looks for another task first), and a
+    // worker may have selected the workload without having entered it. Stop the selection, then wait for those workers:
+    // they still use the Taskset, the guest's CellSpursTaskset and the workload id. (Dead Space Extraction joins ~100
+    // tasksets a second; a worker read the freed one after ~38,000 joins, dse_visible15.)
     Spurs& s = *ts->s;
+    const u32 wid = ts->wid;
     {
         std::lock_guard<std::mutex> lk(s.m);
         spu::LineLock ll(s.addr);
         u8* sp = base + s.addr;
-        sp[SP_STATE1 + ts->wid] = WKL_NONE;
-        write_be32(sp + SP_ENABLED, read_be32(sp + SP_ENABLED) & ~(0x80000000u >> ts->wid));
-        s.taskset_of_wid[ts->wid] = 0;
+        sp[SP_STATE1 + wid] = WKL_REMOVABLE;  // (not selected any more, the id not free yet)
+        write_be32(sp + SP_ENABLED, read_be32(sp + SP_ENABLED) & ~(0x80000000u >> wid));
+    }
+    const auto t1 = std::chrono::steady_clock::now();
+    bool left = true;
+    for (u32 spins = 0; s.taskset_users[wid].load(std::memory_order_acquire) != 0; spins++) {
+        if (std::chrono::steady_clock::now() - t1 > std::chrono::seconds(2)) { left = false; break; }
+        if (spins < 64) std::this_thread::yield();
+        else precise_sleep_for(std::chrono::microseconds(20));
     }
     {
         std::lock_guard<std::mutex> lk(g_ts_mutex);
-        g_tasksets.erase(taskset);
+        if (auto it = g_tasksets.find(taskset); it != g_tasksets.end()) {
+            if (!left) {  // (never free what a worker still uses)
+                log(Log::Warn, "cellSpursJoinTaskset(%08X): an SPU worker is still in the taskset after 2 s; its host state is kept", taskset);
+                static std::vector<std::unique_ptr<Taskset>> kept;
+                kept.push_back(std::move(it->second));
+            }
+            g_tasksets.erase(it);
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lk(s.m);
+        spu::LineLock ll(s.addr);
+        s.taskset_of_wid[wid] = 0;
+        base[s.addr + SP_STATE1 + wid] = WKL_NONE;
     }
     static std::atomic<u64> joined{0};
     if (const u64 nth = joined.fetch_add(1); nth < 64 || nth % 1000 == 0)
