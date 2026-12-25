@@ -30,6 +30,7 @@ Context* get();         // nullptr if no Direct3D 12 device can be created (logg
 u64 signal();           // queue a fence signal after the work submitted so far; returns its value
 void wait(u64 value);   // block until the GPU has reached `value`
 bool completed(u64 value);
+void log_device_removed();  // after a removed device: what the GPU was doing (RFOM_DRED=1), logged once
 // RFOM_RES_SCALE=<1-4>: internal resolution factor of every render surface (the renderer) and of
 // the swap chain (the display); 1 = the game's own resolution.
 inline u32 res_scale() {

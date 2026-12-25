@@ -152,8 +152,9 @@ been tested.
 - **The outro movie is untested** (the logo movie plays; see above).
 - **System dialogs are answered automatically by default**; their text goes to the log. `RFOM_MSGDIALOG_UI=1`
   shows them in a window over the picture instead (keyboard, mouse or controller); new and untried in play.
-- **F10 opens a settings overlay** (frame rate in levels, movies, resolution scale, pacing, input); several of
-  its picture options are carried over from the engine and not tested with this game yet.
+- **F10, or Back (Select) + Start on a controller (hold Back, then press Start), opens a settings overlay**. Its
+  EXIT TO DESKTOP button closes the game. The rows are frame rate in levels, movies, resolution scale, pacing
+  and input; several of its picture options are carried over from the engine and not tested with this game yet.
 - Only NPEB00347 version 01.00 is supported: the recompiled code and the game patch addresses are made for that
   executable.
 - Windows only.

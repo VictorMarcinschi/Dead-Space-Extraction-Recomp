@@ -145,8 +145,13 @@ void toggle_fullscreen(HWND h) {
 }
 
 constexpr UINT kMsgSystemDialog = WM_APP + 21;  // present_post_system_dialog(): a cellMsgDialog waits to be shown
+constexpr UINT kMsgSettings = WM_APP + 22;      // present_post_settings(): Back + Start on the controller
 
 LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM w, LPARAM l) {
+    if (msg == kMsgSettings) {
+        settings::show_dialog(h);
+        return 0;
+    }
     if (msg == kMsgSystemDialog) {  // (cell_sysutil.cpp: shows it over the picture and returns once answered / closed)
         system_dialog_on_window_thread(h);
         return 0;
@@ -591,6 +596,10 @@ bool present_post_system_dialog() {
     return PostMessageW(p.hwnd, kMsgSystemDialog, 0, 0) != 0;
 }
 
+void present_post_settings() {
+    if (p.hwnd && !p.hidden.load() && IsWindowVisible(p.hwnd)) PostMessageW(p.hwnd, kMsgSettings, 0, 0);
+}
+
 void present_window_poll(u32 width, u32 height) {
     const int r = g_window_req.exchange(0);
     if (!r) return;
@@ -704,6 +713,7 @@ static void present_pixels(const u8* src, u32 src_pitch, u32 width, u32 height, 
     if (FAILED(hr)) {
         log(Log::Error, "display: Present failed (HRESULT %08lX, device removed reason %08lX); display stopped", (unsigned long)hr,
             (unsigned long)p.device->GetDeviceRemovedReason());
+        rsx::gpu::log_device_removed();
         p.ready = false;
         return;
     }
@@ -1159,6 +1169,7 @@ bool present_texture(ID3D12Resource* tex, D3D12_RESOURCE_STATES& state, u32 widt
     if (FAILED(hr)) {
         log(Log::Error, "display: Present failed (HRESULT %08lX, device removed reason %08lX); display stopped", (unsigned long)hr,
             (unsigned long)p.device->GetDeviceRemovedReason());
+        rsx::gpu::log_device_removed();
         p.ready = false;
         return false;
     }
@@ -1177,6 +1188,7 @@ bool precompile_screen_preview(const std::string&, u32, u32, u32, u32, double, c
 void present_window_request(bool) {}
 bool present_live_window_shown() { return false; }
 void present_window_poll(u32, u32) {}
+void present_post_settings() {}
 #endif
 
 } // namespace rfom::hle

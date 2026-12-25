@@ -382,3 +382,22 @@ as "in a level", which stays true after quitting: back in the menus the left but
 confirming and Enter no longer sent START on the title screen. It now asks the game (`dse_level_state()`):
 the paused word (pause menu / loading) and the app state byte at 0x0064EA18, which is 1 only while a level
 runs and 0 in the front end before and after one. Built, not run yet.
+
+## 2026-12-25: device lost early in Chapter 1 on a slower GPU; overlay on the controller
+
+**Symptom** (a player's log, Radeon 780M, 2x resolution): `Present failed (887A0005, reason 887A0006)` about a
+minute into the level, then `cannot allocate a 4194304-byte buffer`.
+
+**Cause.** `retire()` filed resources under the current slot, but after `end_frame()` that is already the next one,
+whose fence is a command list older. `flip()` empties the index cache in that window once its pages reach 1 GB
+(stale lists never give their space back), so the pages were freed while the submitted frame still read them. A
+GPU that finishes the frame first never shows it. **Fix:** between lists, `retire()` files under the slot
+submitted last.
+
+**Checked headless** with `RFOM_INDEX_CACHE_MB=16` (frequent clears), 2x. Before, on an AMD integrated GPU: same
+errors, with a page fault in a recently freed resource (dse_idx_old_amd). After: 115 s into Chapter 1 on that GPU
+and on an RTX 5080 with no error (dse_idx_fixed_AMD / _NVIDIA). Not run up to the default 1 GB cap.
+
+**Added:** `RFOM_GPU=<part of a name>` picks the adapter; `RFOM_DRED=1` logs what the GPU was doing when the device
+was lost. Back + Start on the controller opens the settings overlay, which has EXIT TO DESKTOP: both
+used with an Xbox controller in the menus (dse_visible09, 10); the combo has not been pressed inside a level.

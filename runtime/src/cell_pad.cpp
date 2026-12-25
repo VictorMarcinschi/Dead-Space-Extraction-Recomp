@@ -1489,12 +1489,31 @@ void host_to_pad(const HostPad& h, PadState& s) {
     swap_triggers(s);
 }
 
+// Back (Select) + Start opens the settings overlay (F10), whose EXIT TO DESKTOP leaves the game: a controller
+// alone reaches both. Back first: Start is kept from the game while Back is held, so the pause menu stays shut.
+// After the overlay has closed, the game sees no button until all are released (the press that closed it).
+void settings_combo(HostPad& h) {
+    static bool held = false, wait_release = false;
+    const bool combo = h.connected && (h.buttons & HB_BACK) && (h.buttons & HB_START);
+    if (settings::dialog_open()) wait_release = true;
+    else if (combo && !held) {
+        log(Log::Info, "pad: Back + Start: settings overlay");
+        present_post_settings();
+        wait_release = true;
+    } else if (wait_release && !h.buttons) wait_release = false;
+    held = combo;
+    if (wait_release) h.buttons = 0;
+    else if (h.buttons & HB_BACK) h.buttons &= ~u32(HB_START);
+}
+
 PadState read_pad(u32 port, Sensors* sensors = nullptr) {
     PadState s;
     if (port == 0) {
         g_shake = false;
-        const HostPad h = host_pad();
+        HostPad h = host_pad();
         if (sensors) *sensors = pad_sensors(h);
+        // The settings overlay opens on Back + Start, see settings_combo().
+        settings_combo(h);
         if (h.connected && !settings::dialog_open()) {
             if (pad_pointer_title() && !h.has_accel && (h.buttons & (HB_L3 | HB_R3))) g_shake = true;  // (the settings overlay, F10, has the controller meanwhile)
             host_to_pad(h, s);

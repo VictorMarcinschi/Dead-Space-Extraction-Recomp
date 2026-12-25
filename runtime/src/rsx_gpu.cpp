@@ -1,6 +1,8 @@
 // Shared Direct3D 12 device (see rsx_gpu.hpp).
 #include "rsx_gpu.hpp"
 #include <cstdlib>
+#include <cstring>
+#include <atomic>
 #include <mutex>
 
 #ifdef _WIN32
@@ -20,20 +22,32 @@ bool create() {
         if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&d)))) { d->EnableDebugLayer(); d->Release(); log(Log::Info, "gpu: D3D12 debug layer on"); }
         else log(Log::Warn, "gpu: D3D12 debug layer not available (install the Graphics Tools optional feature)");
     }
+    // RFOM_DRED=1: Direct3D records the GPU's progress and freed resources; log_device_removed() reports them.
+    if (const char* e = std::getenv("RFOM_DRED"); e && *e == '1') {
+        ID3D12DeviceRemovedExtendedDataSettings* s = nullptr;
+        if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&s)))) {
+            s->SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+            s->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+            s->Release();
+            log(Log::Info, "gpu: device removal data on (RFOM_DRED)");
+        } else log(Log::Warn, "gpu: device removal data not available");
+    }
     if (FAILED(hr = CreateDXGIFactory2(0, IID_PPV_ARGS(&g_ctx.factory)))) {
         log(Log::Error, "gpu: CreateDXGIFactory2 failed (HRESULT %08lX)", (unsigned long)hr);
         return false;
     }
     // The high-performance GPU (this machine also has an integrated GPU and a virtual monitor).
+    // RFOM_GPU=<part of a name>: that adapter instead (e.g. to test on the integrated GPU).
+    const char* want = std::getenv("RFOM_GPU");
     IDXGIAdapter1* adapter = nullptr;
     for (UINT i = 0; g_ctx.factory->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&adapter)) !=
                      DXGI_ERROR_NOT_FOUND; i++) {
         DXGI_ADAPTER_DESC1 desc;
         adapter->GetDesc1(&desc);
-        if (!(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) &&
+        char name[384] = "";
+        WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, name, sizeof name, nullptr, nullptr);
+        if (!(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && (!want || !*want || std::strstr(name, want)) &&
             SUCCEEDED(D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&g_ctx.device)))) {
-            char name[128];
-            WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, name, sizeof name, nullptr, nullptr);
             g_ctx.dedicated_vram = desc.DedicatedVideoMemory;
             log(Log::Info, "gpu: Direct3D 12 on %s (%llu MB dedicated)", name, (unsigned long long)(desc.DedicatedVideoMemory >> 20));
             break;
@@ -72,6 +86,29 @@ void wait(u64 value) {
     std::lock_guard<std::mutex> lk(g_mutex);
     g_ctx.fence->SetEventOnCompletion(value, g_event);
     WaitForSingleObject(g_event, INFINITE);
+}
+
+void log_device_removed() {
+    static std::atomic<bool> done{false};
+    if (!g_ctx.device || SUCCEEDED(g_ctx.device->GetDeviceRemovedReason()) || done.exchange(true)) return;
+    log(Log::Error, "gpu: the graphics device was lost (reason %08lX)", (unsigned long)g_ctx.device->GetDeviceRemovedReason());
+    ID3D12DeviceRemovedExtendedData* d = nullptr;
+    if (FAILED(g_ctx.device->QueryInterface(IID_PPV_ARGS(&d)))) return;
+    D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT bc{};
+    if (SUCCEEDED(d->GetAutoBreadcrumbsOutput(&bc)))
+        for (const D3D12_AUTO_BREADCRUMB_NODE* n = bc.pHeadAutoBreadcrumbNode; n; n = n->pNext) {
+            const u32 at = n->pLastBreadcrumbValue ? *n->pLastBreadcrumbValue : 0;
+            if (at && at < n->BreadcrumbCount)
+                log(Log::Error, "gpu:   a command list stopped after operation %u of %u (next: type %d)", at, n->BreadcrumbCount, int(n->pCommandHistory[at]));
+        }
+    D3D12_DRED_PAGE_FAULT_OUTPUT pf{};
+    if (SUCCEEDED(d->GetPageFaultAllocationOutput(&pf)) && pf.PageFaultVA) {
+        u32 live = 0, freed = 0;
+        for (auto* n = pf.pHeadExistingAllocationNode; n; n = n->pNext) live++;
+        for (auto* n = pf.pHeadRecentFreedAllocationNode; n; n = n->pNext) freed++;
+        log(Log::Error, "gpu:   page fault at GPU address %016llX: %u live and %u recently freed resources there", (unsigned long long)pf.PageFaultVA, live, freed);
+    }
+    d->Release();
 }
 
 } // namespace rfom::rsx::gpu

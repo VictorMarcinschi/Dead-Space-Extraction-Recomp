@@ -75,6 +75,8 @@ and run it again (slower, but it needs less memory).
   - Start with play.cmd, or with install.cmd (choose 1, Play). The game runs in a window; full screen and
     the other settings are in the game's own menus (and the F10 overlay).
   - A controller works; so do the mouse and keyboard.
+  - Back (Select) + Start on the controller, or F10, opens the settings overlay; EXIT TO DESKTOP in it
+    closes the game.
   - Saves and settings are kept in the userdata folder in this folder. Keep it when you update.
 
 

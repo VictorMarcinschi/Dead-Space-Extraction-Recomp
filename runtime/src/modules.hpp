@@ -101,6 +101,7 @@ void feed_fps_request(double fps);
 // queues the dialog and posts to the game window (false: no visible window); the window thread then runs
 // system_dialog_on_window_thread, which shows it (settings::show_message) and delivers the answer.
 bool present_post_system_dialog();
+void present_post_settings();  // opens the settings overlay (F10) from another thread; nothing without a visible window
 void system_dialog_on_window_thread(void* hwnd);
 // The startup precompile's progress screen (rsx_d3d12.cpp Renderer::precompile), after present_init.
 void precompile_screen(u32 done, u32 total, const char* phase);

@@ -1502,6 +1502,10 @@ struct Renderer::Impl {
         return at;
     }
     void idx_clear() {  // (everything, rebuilt as the draws come; the pages go once the GPU is past them)
+        idx_clears++;
+        if (idx_clears <= 3 || idx_clears % 100 == 0)
+            log(Log::Info, "renderer: index cache full (%llu MB in %zu pages, %zu lists): emptied (%llu so far)", (unsigned long long)(idx_pages_bytes >> 20),
+                idx_pages.size(), idx_cache.size(), (unsigned long long)idx_clears);
         idx_evicted += idx_cache.size();
         idx_cache.clear();
         idx_cache_bytes = 0;
@@ -1511,7 +1515,7 @@ struct Renderer::Impl {
         idx_page_used = idx_page_size = idx_pages_bytes = 0;
         idx_page_gpu = 0;
     }
-    u64 idx_cache_bytes = 0, idx_hits = 0, idx_misses = 0, idx_stale = 0, idx_evicted = 0, idx_mismatches = 0;
+    u64 idx_cache_bytes = 0, idx_hits = 0, idx_misses = 0, idx_stale = 0, idx_evicted = 0, idx_mismatches = 0, idx_clears = 0;
     const bool idx_cache_on = [] { const char* e = std::getenv("RFOM_INDEX_CACHE"); return !(e && *e == '0'); }();
     // RFOM_INDEX_CACHE=2 (verification runs): every hit is converted again and compared with the entry
     const bool idx_verify = [] { const char* e = std::getenv("RFOM_INDEX_CACHE"); return e && *e == '2'; }();
@@ -1591,8 +1595,10 @@ struct Renderer::Impl {
         d.SampleDesc.Count = 1;
         d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
         ID3D12Resource* r = nullptr;
-        if (FAILED(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, state, nullptr, IID_PPV_ARGS(&r))))
+        if (FAILED(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, state, nullptr, IID_PPV_ARGS(&r)))) {
+            gpu::log_device_removed();
             fatal("renderer: cannot allocate a %llu-byte buffer", (unsigned long long)size);
+        }
         return r;
     }
     u64 upload_bytes = 0, vcb_uploads = 0, vertex_bytes = 0, index_bytes = 0;  // this frame (the frame log): allocated, copies
@@ -2054,7 +2060,13 @@ struct Renderer::Impl {
         slot = (slot + 1) % kSlots;
         open = false;
     }
-    void retire(IUnknown* u) { if (u) slots[slot].garbage.push_back(u); }
+    // Released once the GPU is past the newest command list that may use it: the open one, or between lists the
+    // one submitted last (slot already names the next one then, whose fence is a list older: flip() dropped the
+    // index cache's pages while the frame just submitted still drew from them, and a GPU slower than the CPU
+    // lost the device, 2026-12-25).
+    void retire(IUnknown* u) {
+        if (u) slots[open ? slot : (slot + kSlots - 1) % kSlots].garbage.push_back(u);
+    }
 
     // Resources of dropped surfaces, reused by new surfaces of the same size and format: the game
     // packs its per-light shadow maps at addresses and sizes that change every frame (~25 new
