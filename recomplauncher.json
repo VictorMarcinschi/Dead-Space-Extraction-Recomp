@@ -120,6 +120,20 @@
       "defaults": { "SAIL_PLAY": "1" }
     },
     {
+      "id": "prompts",
+      "label": "Button Prompts",
+      "group": "Controls",
+      "help": "The icons in the game's texts. Automatic shows the keys or buttons of what you used last.",
+      "choices": [
+        { "label": "Automatic", "set": { "PROMPTS": "auto" } },
+        { "label": "Keyboard and Mouse", "set": { "PROMPTS": "kbm" } },
+        { "label": "Xbox", "set": { "PROMPTS": "xbox" } },
+        { "label": "PlayStation", "set": { "PROMPTS": "ps" } },
+        { "label": "PS3 (Original)", "set": { "PROMPTS": "0" } }
+      ],
+      "defaults": { "PROMPTS": "auto" }
+    },
+    {
       "id": "mouse_speed",
       "label": "Mouse Pointer Speed",
       "group": "Controls",

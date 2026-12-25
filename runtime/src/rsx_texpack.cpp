@@ -2,6 +2,7 @@
 #include "rsx_texpack.hpp"
 #include "modules.hpp"
 #include "rsx_d3d12.hpp"
+#include "ui_paint.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -367,7 +368,7 @@ std::shared_ptr<Image> load_dds(const fs::path& path, std::string& err) {
 // A pack file (cube PNGs: the six <name>_f<k>.png next to each other; path = folder / name).
 struct File {
     fs::path path;
-    u8 kind = 0;     // 0 PNG, 1 DDS, 2 six PNG faces
+    u8 kind = 0;     // 0 PNG, 1 DDS, 2 six PNG faces, 16 + d, 32 + d: drawn here for input device d (add_drawn_prompts)
     u64 stamp = 0;   // write time and size (all faces): a change reloads it (RFOM_TEX_PACK_WATCH)
     u64 id() const {  // this version of this file, never 0
         u64 h = 1469598103934665603ull;
@@ -376,8 +377,32 @@ struct File {
     }
 };
 
+// Prompts drawn at run time (ui_glyphs.cpp): the game's own texels of the prompt texture, kept when it is uploaded.
+std::mutex g_original_mutex;
+std::vector<u32> g_prompt_original;
+
 std::shared_ptr<Image> load_file(const File& f, std::string& err) {
     if (f.kind == 1) return load_dds(f.path, err);
+    if (f.kind >= 32) {
+        constexpr u32 kSize = 256;
+        std::vector<unsigned> px;
+        if (!ui::draw_prompt_icon("cross", f.kind - 32u, kSize, px)) { err = "could not draw the button prompt"; return nullptr; }
+        std::vector<std::vector<u32>> one(1);
+        one[0].assign(px.begin(), px.end());
+        return from_bgra(std::move(one), kSize, kSize);
+    }
+    if (f.kind >= 16) {
+        std::vector<unsigned> src, px;
+        {
+            std::lock_guard l(g_original_mutex);
+            src.assign(g_prompt_original.begin(), g_prompt_original.end());
+        }
+        constexpr u32 kScale = 4;
+        if (!ui::draw_prompt_atlas(src, f.kind - 16u, kScale, px)) { err = "could not draw the button prompts"; return nullptr; }
+        std::vector<std::vector<u32>> one(1);
+        one[0].assign(px.begin(), px.end());
+        return from_bgra(std::move(one), 512 * kScale, 256 * kScale);
+    }
     u32 n = f.kind == 2 ? 6 : 1, w = 0, h = 0;
     std::vector<std::vector<u32>> faces(n);
     for (u32 k = 0; k < n; k++) {
@@ -491,6 +516,22 @@ struct State {
 
     int mode = 3;      // RFOM_PROMPTS: 0 off, 1 xbox, 2 kbm, 3 auto, 4 ps
     int prompts = -1;  // prompt pack in use (kXbox / kKbm / kPs), -1 none
+    bool drawn = false;  // the prompt texture is drawn here for the device (unless RFOM_PROMPTS=0)
+    // The drawn prompt texture as a file of each prompt pack (a real file of that name wins).
+    void add_drawn_prompts() {
+        static const struct { int pack; u8 device; const char* path; } k[] = {
+            {kXbox, 2, "drawn prompts/xbox"}, {kKbm, 1, "drawn prompts/keyboard + mouse"}, {kPs, 3, "drawn prompts/playstation"}};
+        for (const auto& d : k) {
+            File f;
+            f.path = d.path;
+            f.kind = u8(16 + d.device);
+            f.stamp = 1;
+            packs[d.pack].files.emplace(ui::kPromptAtlas, f);
+            f.path = std::string(d.path) + ", action";
+            f.kind = u8(32 + d.device);
+            packs[d.pack].files.emplace(ui::kPromptAction, f);
+        }
+    }
     bool any = false;
     // The names in all packs up to the hash ("tex_52x52_87_"): only uploads of such a shape are
     // hashed when nothing is dumped (live run 135: with the six prompt textures every upload was
@@ -527,6 +568,7 @@ struct State {
             packs[kXbox] = {"prompts, gamepad", root / "xbox"};
             packs[kKbm] = {"prompts, keyboard + mouse", root / "kbm"};
             packs[kPs] = {"prompts, PlayStation", root / "ps"};
+            drawn = hle::sfo_string("TITLE_ID") == "NPEB00347";  // (RFOM_PROMPTS=0: the game keeps its own icons)
         }
         if (const char* e = std::getenv("RFOM_TEX_PACK"); e && *e) {
             std::string v = e;
@@ -539,6 +581,7 @@ struct State {
         }
         for (Pack& p : packs) p.scan();
         for (Pack& p : generic) p.scan();
+        if (drawn) add_drawn_prompts();
         rebuild_shapes();
         const char* mb = std::getenv("RFOM_TEX_PACK_MB");
         gpu_cap = u64(std::max(64.0, mb && *mb ? std::atof(mb) : 2048.0)) << 20;
@@ -707,6 +750,7 @@ struct State {
             n += diff(packs[i].files, fresh_prompts[i]);
             packs[i].files = std::move(fresh_prompts[i]);
         }
+        if (drawn) add_drawn_prompts();
         for (size_t i = 0; i < generic.size(); i++) {
             n += diff(generic[i].files, fresh[i]);
             generic[i].files = std::move(fresh[i]);
@@ -831,6 +875,12 @@ void dump(const std::string& name, const Level0& t, u64 flip) {
     s.dcv.notify_one();
 }
 
+void keep_original(const std::string& name, const Level0& t) {
+    if (!st().drawn || name != ui::kPromptAtlas) return;
+    std::lock_guard l(g_original_mutex);
+    if (g_prompt_original.empty() && !to_argb(t.format, t.data, t.row_pitch, t.width, t.height, g_prompt_original)) g_prompt_original.clear();
+}
+
 bool known(const std::string& name) {
     State& s = st();
     std::lock_guard l(s.m);
@@ -893,10 +943,10 @@ void on_flip() {
     if (s.mode != 3 || (s.packs[kXbox].files.empty() && s.packs[kKbm].files.empty() && s.packs[kPs].files.empty())) return;
     // The device that moved last (cell_pad.cpp): 1 keyboard / mouse, 2 Xbox, 3 PlayStation, 4 other
     // gamepad (Xbox glyphs), 0 nothing yet (keyboard / mouse glyphs: a PC game starts with PC
-    // prompts). With RFOM_PAD_CLASSIC=1 a gamepad keeps the PS3 layout, so its prompts are the
-    // game's own.
+    // prompts). With RFOM_PAD_CLASSIC=1 a gamepad keeps the PS3 layout, so its prompts from a folder are
+    // the game's own; the drawn ones know the layout.
     static const bool classic = [] { const char* e = std::getenv("RFOM_PAD_CLASSIC"); return e && *e && *e != '0'; }();
-    u32 dev = hle::pad0_active_device();
+    u32 dev = hle::pad0_prompt_device();
     // RFOM_PROMPTS_SCRIPT="<flip>:<kbm|xbox|ps|none>,..." (testing, headless runs have no input
     // device): from that flip on the device counts as that one.
     static const std::vector<std::pair<u64, u32>> script = [] {
@@ -917,7 +967,7 @@ void on_flip() {
     flips++;
     for (auto& [at, d] : script)
         if (flips >= at) dev = d;
-    int want = dev <= 1 ? kKbm : classic ? -1 : dev == 3 ? kPs : kXbox;
+    int want = dev <= 1 ? kKbm : classic && !s.drawn ? -1 : dev == 3 ? kPs : kXbox;
     if (want >= 0 && s.packs[want].files.empty()) want = -1;
     if (want == s.prompts) return;
     {

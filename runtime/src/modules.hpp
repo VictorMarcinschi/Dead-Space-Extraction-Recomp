@@ -29,6 +29,18 @@ bool pad0_start_now();             // cell_pad.cpp: START held right now (read d
 // cell_pad.cpp: the source of the last non-neutral port 0 input: 0 none yet, 1 keyboard / mouse,
 // 2 Xbox controller, 3 PlayStation controller (DualShock / DualSense), 4 other gamepad.
 u32 pad0_active_device();
+u32 pad0_prompt_device();          // the same for prompts: before any input, the controller connected (else keyboard + mouse)
+void pad_host_start();             // starts the controller thread (the launcher: no game calls cellPadInit)
+void pad_host_stop();              // ends it and lets go of the controllers (for good in this process)
+// A button of the game ("cross", "l1", "dpad", "start", "shake", ...) as it is pressed on a device: a glyph for
+// ui_paint.hpp's draw_glyph, with the trigger layout and keybindings.txt applied. "": no key.
+std::string control_glyph(u32 device, const std::string& button);
+// The control map (F1, launcher): keyboard + mouse: group 0 combat, 1 weapons and RIG, 2 menus and PC; controllers:
+// group 0 / 1 left / right of the drawn pad with a line to `anchor`, 2 below it.
+struct ControlRow { int group; std::vector<std::string> glyphs; std::string what, anchor; };
+std::vector<ControlRow> control_map(u32 device);
+void pad_control_map_opened();     // the F1 map: pauses a running level, and resumes it when closed
+void pad_control_map_closed();
 // cell_pad.cpp: the controller on port 0 for the settings overlay (F10): MENU_* bits (directions from
 // the d-pad or the left stick past half way) and its pad0_active_device() kind in *kind; 0 without one.
 // While the overlay is open the game reads a neutral controller.
@@ -166,6 +178,7 @@ struct FileOverlay {
     u64 size() const { return host_size + tail.size(); }
 };
 void fs_add_overlay(const std::string& suffix, std::shared_ptr<const FileOverlay> overlay);
+void dse_prompt_texts(const std::filesystem::path& game);  // game_patches.cpp: texts that name console buttons (RFOM_PROMPTS)
 
 // PARAM.SFO contents (see param_sfo.cpp).
 struct Sfo {

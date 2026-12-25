@@ -15,6 +15,8 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <memory>
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
@@ -78,7 +80,7 @@ void dse_pointer_hook(PPUContext& ctx, u8* base) {
     s32 px, py;
     bool have = pad_script_point(px, py);
     // The mouse (2026-11-11, after the first visible run): the counts the key layer gathered since the last
-    // frame (cell_pad.cpp pad_pointer_delta; the mouse is captured while the window has the focus, F1 frees it)
+    // frame (cell_pad.cpp pad_pointer_delta; the mouse is captured while the window has the focus, F2 frees it)
     // are added to player 1's pointer, one count = one display pixel times RFOM_DSE_MOUSE_SENS (default 1).
     // Added, not set: the game's own stick movement of the same frame stays, so a controller and the mouse
     // both move the pointer. RFOM_DSE_MOUSE_POINTER=0: off. (The first version set the position from the
@@ -176,6 +178,58 @@ bool dse_paused() {
 int dse_level_state() {
     if (dse_paused()) return 2;
     return mem::is_committed(0x0064EA18) && mem::base()[0x0064EA18] == 1 ? 1 : 0;
+}
+
+// Texts that name a console button or the console's controller in words ("... START button", "shake ...") get the
+// button's icon instead, so the drawn prompts (RFOM_PROMPTS, rsx_texpack.cpp) follow the input device there too.
+// No code is patched: the English texts are UTF-16 in DATA_DSE/FILELIST.000 and that file is served with other
+// bytes (fs_add_overlay). (M_START) and (M_CROSS) are the motion controller's icons: the drawn texture has the
+// front end's START and the shake key there. Without that controller the game shows them only on the two How To Play
+// pages about it, which say here that it is not used. Each place is checked by a hash of the
+// text it expects (length and FNV-1a), and the whole overlay is dropped if one differs (another release).
+void dse_prompt_texts(const std::filesystem::path& game) {
+    const char* e = std::getenv("RFOM_PROMPTS");
+    if ((e && (!std::strcmp(e, "0") || !std::strcmp(e, "off"))) || sfo_string("TITLE_ID") != "NPEB00347") return;
+    struct Text { u32 at; u16 length; u32 hash; char pad; const char* text; };  // pad 0: a whole string; ' ': a line of a page
+    static constexpr const char *kTitle = "Press (M_START)", *kTips = "Press (D_START) for options and play tips.", *kShake = "Hold (M_CROSS) to shake!",
+                                *kCharge = "Hold (M_CROSS) to charge the Glow Worm.", *kAgain = "Hold (M_CROSS) now and then to recharge the Glow Worm.",
+                                *kDark = "In the dark, hold (M_CROSS) to charge the Glow Worm, and again when it fades.",
+                                *kMove = "This page is about the motion controller, which this version does not use.\\n\\n"
+                                         "The controls are on the page \"wireless controller\".\\nF1 shows them for your device at any time.",
+                                *kRig = "Press (D_SELECT) for your RIG status.", *kRigPage = "Press (D_SELECT) for your RIG status: health, ammo, weapon, upgrades.";
+    static constexpr Text texts[] = {
+        {0x2BCEF58, 200, 0x6EBAAB2A, 0, kMove}, {0x2BCFF48, 200, 0x873779BC, 0, kMove}, {0x2C7BF58, 200, 0x6EBAAB2A, 0, kMove}, {0x2C7CF48, 200, 0x873779BC, 0, kMove},
+        {0x2BE5618, 18, 0xC60E9CDA, 0, kTitle}, {0x2C92618, 18, 0xC60E9CDA, 0, kTitle},
+        {0x2BD66C8, 74, 0x6E2103DF, 0, kTips}, {0x2BD73C8, 74, 0x6E2103DF, 0, kTips}, {0x2BD8028, 74, 0x6E2103DF, 0, kTips},
+        {0x2C836C8, 74, 0x6E2103DF, 0, kTips}, {0x2C843C8, 74, 0x6E2103DF, 0, kTips}, {0x2C85028, 74, 0x6E2103DF, 0, kTips},
+        {0x2BD7BE0, 30, 0x356F9805, 0, kShake}, {0x2C84BE0, 30, 0x356F9805, 0, kShake}, {0x2D2C390, 30, 0x356F9805, 0, kShake},
+        {0x2BD7D40, 54, 0x452EBBFC, 0, kCharge}, {0x2C84D40, 54, 0x452EBBFC, 0, kCharge}, {0x2D2C46C, 54, 0x452EBBFC, 0, kCharge},
+        {0x2BD7DB0, 69, 0x0A5F0A84, 0, kAgain}, {0x2C84DB0, 69, 0x0A5F0A84, 0, kAgain}, {0x2D2C4DC, 69, 0x0A5F0A84, 0, kAgain},
+        {0x2BD1750, 123, 0xD30DA04C, ' ', kDark}, {0x2C7E750, 123, 0xD30DA04C, ' ', kDark}, {0x2D289A2, 123, 0xD30DA04C, ' ', kDark},
+        {0x2BD6F34, 44, 0x6FF903D5, 0, kRig}, {0x2BD7C64, 44, 0x6FF903D5, 0, kRig}, {0x2C83F34, 44, 0x6FF903D5, 0, kRig}, {0x2C84C64, 44, 0x6FF903D5, 0, kRig},
+        {0x2BD1688, 95, 0xADE54E41, ' ', kRigPage}, {0x2C7E688, 95, 0xADE54E41, ' ', kRigPage}};
+    const auto file = game / "PS3_GAME" / "USRDIR" / "DATA_DSE" / "FILELIST.000";
+    std::error_code ec;
+    auto ov = std::make_shared<FileOverlay>();
+    ov->host_size = u64(std::filesystem::file_size(file, ec));
+    std::ifstream in(file, std::ios::binary);
+    if (ec || !in) return;
+    for (const Text& t : texts) {
+        std::vector<u8> b(size_t(t.length) * 2);
+        in.seekg(std::streamoff(t.at));
+        in.read(reinterpret_cast<char*>(b.data()), std::streamsize(b.size()));
+        u32 h = 0x811C9DC5u;
+        for (u8 c : b) h = (h ^ c) * 0x01000193u;
+        const size_t n = std::strlen(t.text);
+        if (!in || h != t.hash || n > t.length) {
+            log(Log::Info, "prompts: the texts are not the expected ones (at %08X); they stay as they are", t.at);
+            return;
+        }
+        for (size_t i = 0; i < t.length; i++) b[i * 2] = 0, b[i * 2 + 1] = u8(i < n ? t.text[i] : t.pad);
+        ov->patches.emplace_back(t.at, std::move(b));
+    }
+    log(Log::Info, "prompts: %zu texts name the button by its icon", ov->patches.size());
+    fs_add_overlay("DATA_DSE/FILELIST.000", ov);
 }
 
 // game.self's movie player is polling a movie (R3 only; no other title has the hook).

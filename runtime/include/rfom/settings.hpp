@@ -14,6 +14,7 @@
 namespace rfom::settings {
 void load(const std::string& user_root);
 void show_dialog(void* owner_hwnd);  // HWND; returns when the window is closed
+void show_controls(void* owner_hwnd);  // F1: the control map of the device in use, the same kind of window
 bool dialog_open();                  // keyboard / mouse / controller input and the cursor are the window's meanwhile
 // A system message of the game (cellMsgDialog) in the overlay's look over the game picture. Window thread;
 // returns when answered or closed: 1 yes / ok, 2 no, 3 dismissed, 0 closed by the game. buttons: 0 none (stays
@@ -21,6 +22,10 @@ bool dialog_open();                  // keyboard / mouse / controller input and 
 // 15 ms on the window thread: true once the game has closed the message itself.
 int show_message(void* owner_hwnd, const std::string& text, int buttons, bool (*closed)());
 std::string file_path();
+// rfom --launcher: the start window in the game's style (launcher_window.cpp): play, settings, controls. Returns
+// true for PLAY. render_launcher_preview: its pages as launcher_*.png, without opening a window.
+bool run_launcher();
+void render_launcher_preview(const std::string& out_dir);
 // rfom --settings-preview <dir> [--settings-preview-bg <png>]: the overlay in several states as
 // settings_*.png over the picture (or grey), without opening a window (checks of its look)
 void render_preview(const std::string& out_dir, const std::string& background);

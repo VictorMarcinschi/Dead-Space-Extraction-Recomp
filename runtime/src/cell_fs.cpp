@@ -637,6 +637,7 @@ void fs_configure(const LaunchOptions& opts) {
             g_mounts.insert(g_mounts.begin(), Mount{dir, game / "PS3_GAME", false});
             log(Log::Info, "fs: HDD game, %s -> %s", dir.c_str(), to_utf8(game / "PS3_GAME").c_str());
         }
+        dse_prompt_texts(game);
     } else
         log(Log::Warn, "could not read PS3_GAME/PARAM.SFO from the game folder");
 }

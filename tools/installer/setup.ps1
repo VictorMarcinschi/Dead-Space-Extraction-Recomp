@@ -463,7 +463,7 @@ Write-Host 'Setup complete. Heavenly Sword is ready.' -ForegroundColor Green
 Say 'Start it with the "Heavenly Sword" shortcut (or play.cmd in this folder).'
 Say '  - The first start shows the game''s autosave notice (confirm with cross / Enter); the game then runs as on the PS3.'
 Say '  - F10: settings overlay (resolution, frame rate, anti-aliasing, the SPU performance options ... and Exit to desktop).'
-Say '  - F11 or Alt+Enter: window / fullscreen.   F1: free the mouse pointer.'
+Say '  - F11 or Alt+Enter: window / fullscreen.   F1: control map.   F2: free the mouse pointer.'
 Say '  - Play with a gamepad (Xbox or PlayStation). The keyboard drives the menus and movement only;'
 Say "    the keys are listed in INSTALL.txt and can be changed in $User\keybindings.txt (written at the first start)."
 Say "Your saves and settings are in $User; your game files in $Gamedata. Never share these two folders."

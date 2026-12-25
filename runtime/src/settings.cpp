@@ -6,6 +6,7 @@
 #include <rfom/settings.hpp>
 #include <rfom/runtime.hpp>
 #include "modules.hpp"
+#include "ui_paint.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -29,10 +30,8 @@
 #endif
 #include <windows.h>
 #include <windowsx.h>
-#include <d2d1.h>
-#include <dwrite_1.h>
 #include <wincodec.h>
-#include <wrl/client.h>
+#include "settings_page.hpp"
 #endif
 
 
@@ -56,7 +55,7 @@ struct Setting {
     const char* hint;
 };
 
-const char* const kTabs[] = {"DISPLAY", "PICTURE", "PERFORMANCE", "INPUT & SOUND"};
+const char* const kTabs[] = {"DISPLAY", "PICTURE", "PERFORMANCE", "INPUT & SOUND", "ADVANCED"};
 constexpr int kTabCount = int(std::size(kTabs));
 
 const Setting kSettings[] = {
@@ -84,12 +83,30 @@ const Setting kSettings[] = {
     {"PRECOMPILE", "Prepare shaders at start", Kind::Bool, "", "1", 2,
      "Compiles every known shader before the game starts, so that play has no shader hitches."},
     // INPUT & SOUND
+    {"PROMPTS", "Button prompts", Kind::Choice, "auto:follow the device|kbm:keyboard + mouse|xbox:Xbox|ps:PlayStation|0:the game's own (PS3)", "auto", 3,
+     "Icons in the game's texts and prompts. Follow the device shows the keys or buttons of what you used last."},
+    {"PAD_CLASSIC", "Controller layout", Kind::Choice, ":triggers shoot|1:shoulders shoot (PS3)", "", 3,
+     "Triggers shoot: RT / R2 fires, LT / L2 reloads. The console's layout has both on the shoulder buttons."},
+    {"PAD_GYRO", "Controller motion sensor", Kind::Bool, "", "0", 3,
+     "Shake a DualShock 4 or DualSense for real where the game asks for it. Off: clicking a stick shakes."},
     {"DSE_MOUSE_SENS", "Mouse pointer speed", Kind::Number, "0.1:5:0.1", "1", 3, "How far the pointer and the reticule move per mouse count. 1 is one pixel."},
     {"PAD_DEADZONE", "Controller dead zone", Kind::Number, "0.01:0.5:0.01:raw", "", 3,
      "Radial dead zone of Xbox controllers as a fraction of the stick's travel. Raw passes the stick on unchanged."},
     {"RUMBLE", "Controller rumble", Kind::Number, "0:1:0.1", "1", 3, "Rumble strength. 0 never rumbles."},
     {"AUDIO_DEVICE", "Audio device", Kind::Text, "Windows default", "", 3, "Part of the output device's name. Empty follows the Windows default device."},
+    // ADVANCED: switches for trouble and for tests
+    {"NO_KBM", "Ignore keyboard and mouse", Kind::Bool, "", "0", 4, "The game reads the controller only and leaves the mouse to Windows."},
+    {"DSE_MOUSE_POINTER", "Mouse moves the pointer", Kind::Choice, ":on|0:off", "", 4, "Off: the pointer and the reticule follow the controller's stick only."},
+    {"MSGDIALOG_UI", "System messages in a window", Kind::Bool, "", "0", 4,
+     "Shows the console's messages (saving, overwriting) and waits for your answer. Off: they are answered with yes."},
+    {"DSE_FPS_FALLBACK", "Fall back to a steady 30", Kind::Choice, ":on|0:off", "", 4, "When a level cannot hold 60 frames per second it runs at an even 30 for a while."},
+    {"GPU", "Graphics card", Kind::Text, "Fastest one", "", 4, "Part of the card's name, for example AMD or Intel. Empty picks the fastest card."},
+    {"INDEX_CACHE_MB", "Index cache size", Kind::Number, "64:4096:64:1024 MB", "", 4, "Video memory for converted index lists, in MB. Less for cards with little memory."},
+    {"DEPTH_FEEDBACK_SKIP", "Skip depth feedback draws", Kind::Bool, "", "0", 4, "Leaves out effects that read the depth buffer they write to. A test for wrong smoke or glow."},
+    {"DRED", "Graphics crash report", Kind::Bool, "", "0", 4, "Writes what the graphics card was doing into the log when it stops responding. Costs some speed."},
+    {"*", "Other switches", Kind::Text, "KEY=value; KEY=value", "", 4, "Any other RFOM_ switch, without the prefix, separated by semicolons. README.md and docs list them."},
 };
+constexpr char kOther[] = "*";  // the row of the switches without one of their own (g_extra)
 
 std::mutex g_mutex;
 std::string g_user_root;
@@ -117,6 +134,13 @@ std::vector<std::string> split(const std::string& s, char sep) {
     return v;
 }
 
+std::string other_switches() {
+    std::string s;
+    for (const auto& [k, v] : g_extra)
+        if (!v.empty()) s += (s.empty() ? "" : "; ") + k + "=" + v;
+    return s;
+}
+
 bool known(const std::string& key) {
     for (const Setting& s : kSettings)
         if (key == s.key) return true;
@@ -125,6 +149,7 @@ bool known(const std::string& key) {
 
 // The value the runtime sees now: the environment (explicit, or set by load / save), else absent.
 std::string effective(const Setting& s) {
+    if (std::string(s.key) == kOther) return other_switches();
     const char* e = std::getenv(env_name(s.key).c_str());
     return e ? e : "";
 }
@@ -155,6 +180,27 @@ void set_env(const std::string& key, const std::string& value) {
 #endif
 }
 
+// The "Other switches" row back into g_extra; switches no longer in it leave the environment. (g_mutex held)
+void set_other_switches(const std::string& text) {
+    std::map<std::string, std::string> now;
+    for (const std::string& item : split(text, ';')) {
+        const size_t eq = item.find('=');
+        if (eq == std::string::npos) continue;
+        std::string k = trim(item.substr(0, eq)), v = trim(item.substr(eq + 1));
+        for (char& c : k) c = char(std::toupper(u8(c)));
+        if (k.rfind("RFOM_", 0) == 0) k = k.substr(5);
+        if (k.empty() || v.empty() || known(k) || k.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string::npos) {
+            log(Log::Warn, "settings: other switches: \"%s\" left out%s", item.c_str(), known(k) ? " (it has a row of its own)" : "");
+            continue;
+        }
+        now[k] = v;
+    }
+    for (const auto& [k, v] : g_extra)
+        if (!now.count(k)) set_env(k, "");
+    for (const auto& [k, v] : now) set_env(k, v);
+    g_extra = std::move(now);
+}
+
 bool write_file(const std::filesystem::path& path, const std::map<std::string, std::string>& values) {
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
@@ -164,6 +210,7 @@ bool write_file(const std::filesystem::path& path, const std::map<std::string, s
            "# without the prefix (see README.md). An RFOM_* variable in the environment wins.\n"
            "# Edited by the F10 settings window; most settings apply at the next start.\n";
     for (const Setting& s : kSettings) {
+        if (std::string(s.key) == kOther) continue;
         auto it = values.find(s.key);
         if (it != values.end() && !it->second.empty()) out << s.key << "=" << it->second << "\n";
     }
@@ -214,6 +261,7 @@ void load(const std::string& user_root) {
 bool dialog_open() { return g_dialog_open.load(std::memory_order_relaxed); }
 
 #ifdef _WIN32
+using namespace ui;
 namespace {
 using Microsoft::WRL::ComPtr;
 
@@ -258,13 +306,14 @@ std::string fmt_num(double v) {
 
 enum Key { K_UP, K_DOWN, K_LEFT, K_RIGHT, K_OK, K_BACK, K_SAVE, K_DEFAULT, K_PREV, K_NEXT };
 enum class Act { None, Close, Save, Exit };
-enum HitKind { H_TAB, H_ROW, H_LEFT, H_RIGHT, H_BUTTON, H_MODAL };
+enum HitKind { H_TAB, H_ROW, H_LEFT, H_RIGHT, H_BUTTON, H_MODAL, H_DEVICE };
 enum { kBtnExit = 0, kBtnCancel = 1, kBtnSave = 2 };
 struct Hit {
     D2D1_RECT_F r;
     HitKind kind;
     int a;
 };
+}  // namespace
 
 struct Ui {
     std::vector<std::string> val, orig;  // per kSettings entry; the runtime's default when unset
@@ -278,11 +327,16 @@ struct Ui {
     // 2 no, 3 dismissed, 0 closed by the game.
     std::string msg_text;
     int msg_buttons = 0, msg_result = 0;
+    // modal 4: the control map (F1): `device` is the one shown (pad0_active_device() kind)
+    u32 device = 1;
+    bool device_chosen = false;      // picked by hand: no longer follows the input
+    bool embedded = false;           // a page of the launcher: no EXIT TO DESKTOP
     bool pad = false;                // the last input came from the controller: its prompts in the header
     u32 pad_kind = 2;                // pad0_active_device() kind: 3 = PlayStation symbols
     std::vector<Hit> hits;           // filled by paint(), in logical units
 };
 
+namespace {
 void init_ui(Ui& u) {
     for (const Setting& s : kSettings) {
         const std::string v = effective(s);
@@ -360,7 +414,21 @@ Act close_request(Ui& u) {
     return Act::None;
 }
 
+// The control map's devices: keyboard + mouse, Xbox (also any other pad), PlayStation.
+void cycle_device(Ui& u, int dir) {
+    const u32 at = u.device <= 1 ? 0 : u.device == 3 ? 2 : 1;
+    static const u32 order[3] = {1, 2, 3};
+    u.device = order[(at + u32(3 + dir)) % 3];
+    u.device_chosen = true;
+}
+
 Act press(Ui& u, Key k) {
+    if (u.modal == 4) {
+        if (k == K_BACK || k == K_OK) return Act::Close;
+        if (k == K_LEFT || k == K_PREV) cycle_device(u, -1);
+        if (k == K_RIGHT || k == K_NEXT) cycle_device(u, +1);
+        return Act::None;
+    }
     if (u.modal == 3) {  // the game's message: the answer closes it
         if (u.msg_buttons == 0) return Act::None;
         if (u.msg_buttons == 1) {
@@ -392,7 +460,7 @@ Act press(Ui& u, Key k) {
     case K_DOWN: u.focus = u.focus < n - 1 ? u.focus + 1 : u.focus < n ? n + kBtnSave : u.focus; break;
     case K_LEFT:
         if (i >= 0) step(u, i, -1);
-        else if (u.focus > n) u.focus--;
+        else if (u.focus > n + (u.embedded ? kBtnCancel : kBtnExit)) u.focus--;
         break;
     case K_RIGHT:
         if (i >= 0) step(u, i, +1);
@@ -421,19 +489,6 @@ Act press(Ui& u, Key k) {
     return Act::None;
 }
 
-std::wstring widen(const std::string& s) {
-    std::wstring w(s.size(), L'\0');
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), int(w.size()));
-    w.resize(size_t(std::max(n, 0)));
-    return w;
-}
-std::string narrow(const std::wstring& w) {
-    std::string s(w.size() * 3, '\0');
-    const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), s.data(), int(s.size()), nullptr, nullptr);
-    s.resize(size_t(std::max(n, 0)));
-    return s;
-}
-
 std::wstring describe(const Ui& u) {
     const int i = focused_setting(u);
     if (u.editing) return L"Type a value. Enter keeps it, Esc cancels.";
@@ -444,15 +499,18 @@ std::wstring describe(const Ui& u) {
     }
     const int b = u.focus - int(rows_of(u.tab).size());
     if (b == kBtnExit) return L"Closes the game. Progress since the last checkpoint is lost.";
-    if (b == kBtnCancel) return L"Closes this window and keeps the settings as they were.";
-    return L"Writes settings.ini. Most changes apply the next time the game starts.";
+    if (b == kBtnCancel) return u.embedded ? L"Goes back and keeps the settings as they were." : L"Closes this window and keeps the settings as they were.";
+    return u.embedded ? L"Writes settings.ini. PLAY starts the game with them." : L"Writes settings.ini. Most changes apply the next time the game starts.";
 }
 
 void save_values(const Ui& u) {
     std::map<std::string, std::string> values;
+    std::string other;
     for (size_t i = 0; i < std::size(kSettings); i++)  // the runtime's default: not written, variable removed
-        values[kSettings[i].key] = u.val[i] == kSettings[i].def ? "" : u.val[i];
+        if (std::string(kSettings[i].key) == kOther) other = u.val[i];
+        else values[kSettings[i].key] = u.val[i] == kSettings[i].def ? "" : u.val[i];
     std::lock_guard<std::mutex> lk(g_mutex);
+    set_other_switches(other);
     std::string keys;
     for (const auto& [k, v] : values) {
         set_env(k, v);
@@ -469,114 +527,6 @@ void save_values(const Ui& u) {
 // ---- drawing (Direct2D / DirectWrite, logical units: the panel is kW x kH) ----
 
 constexpr float kW = 980, kH = 700, kHead = 88, kFoot = 76, kTabW = 224, kRowH = 38, kRowStep = 41;
-// (accent: the RIG's cyan, as on the start screen; the earlier titles' overlay was amber)
-constexpr u32 kAccent = 0x3FBBD0, kAccentHi = 0x6FE0F2, kText = 0xE6EEF0, kText2 = 0x9BA1A8, kText3 = 0x646A71, kDanger = 0xD9534F,
-              kTrack = 0x2B3036;
-
-ComPtr<ID2D1Factory> g_d2d;
-ComPtr<IDWriteFactory> g_dw;
-ComPtr<ID2D1StrokeStyle> g_round;
-std::map<std::wstring, ComPtr<IDWriteTextFormat>> g_formats;
-
-bool ensure_factories() {
-    if (!g_d2d && FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, g_d2d.GetAddressOf()))) return false;
-    if (!g_dw && FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(g_dw.GetAddressOf()))))
-        return false;
-    if (!g_round)
-        g_d2d->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND),
-                                 nullptr, 0, g_round.GetAddressOf());
-    return true;
-}
-
-D2D1_COLOR_F col(u32 rgb, float a = 1.f) { return {float(rgb >> 16 & 255) / 255.f, float(rgb >> 8 & 255) / 255.f, float(rgb & 255) / 255.f, a}; }
-bool inside(const D2D1_RECT_F& r, float x, float y) { return x >= r.left && x < r.right && y >= r.top && y < r.bottom; }
-
-struct Font {
-    const wchar_t* family;
-    float size;
-    DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
-    DWRITE_FONT_STYLE style = DWRITE_FONT_STYLE_NORMAL;
-};
-const Font kLabel{L"Segoe UI", 15}, kLabelSel{L"Segoe UI", 15, DWRITE_FONT_WEIGHT_SEMI_BOLD}, kSmall{L"Segoe UI", 13},
-    kTiny{L"Segoe UI", 12}, kValue{L"Bahnschrift", 16, DWRITE_FONT_WEIGHT_SEMI_BOLD}, kCaps{L"Bahnschrift", 16, DWRITE_FONT_WEIGHT_SEMI_BOLD},
-    kField{L"Segoe UI", 14}, kFieldEmpty{L"Segoe UI", 14, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_ITALIC},
-    kKeycap{L"Segoe UI", 11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD};
-
-IDWriteTextFormat* format(const Font& f) {
-    const std::wstring key = std::wstring(f.family) + L"|" + std::to_wstring(int(f.size * 100)) + L"|" + std::to_wstring(int(f.weight)) + L"|" +
-                             std::to_wstring(int(f.style));
-    auto& fmt = g_formats[key];
-    if (!fmt) g_dw->CreateTextFormat(f.family, nullptr, f.weight, f.style, DWRITE_FONT_STRETCH_NORMAL, f.size, L"en-us", fmt.GetAddressOf());
-    return fmt.Get();
-}
-
-ComPtr<IDWriteTextLayout> make_layout(const std::wstring& s, const Font& f, float w, float h, DWRITE_TEXT_ALIGNMENT a, float spacing, bool wrap) {
-    ComPtr<IDWriteTextLayout> l;
-    IDWriteTextFormat* fmt = format(f);
-    if (!fmt || FAILED(g_dw->CreateTextLayout(s.c_str(), UINT32(s.size()), fmt, std::max(w, 1.f), std::max(h, 1.f), l.GetAddressOf()))) return nullptr;
-    l->SetTextAlignment(a);
-    l->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    l->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
-    if (spacing != 0) {
-        ComPtr<IDWriteTextLayout1> l1;
-        if (SUCCEEDED(l.As(&l1))) l1->SetCharacterSpacing(0, spacing, 0, {0, UINT32(s.size())});
-    }
-    if (!wrap) {  // too long: "..."
-        DWRITE_TRIMMING t{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
-        ComPtr<IDWriteInlineObject> sign;
-        if (SUCCEEDED(g_dw->CreateEllipsisTrimmingSign(l.Get(), sign.GetAddressOf()))) l->SetTrimming(&t, sign.Get());
-    }
-    return l;
-}
-
-struct Painter {
-    ID2D1RenderTarget* rt;
-    ComPtr<ID2D1SolidColorBrush> br;
-    ID2D1SolidColorBrush* b(D2D1_COLOR_F c) {
-        br->SetColor(c);
-        return br.Get();
-    }
-    void fill(D2D1_RECT_F r, D2D1_COLOR_F c, float rad = 0) {
-        if (rad > 0) rt->FillRoundedRectangle(D2D1::RoundedRect(r, rad, rad), b(c));
-        else rt->FillRectangle(r, b(c));
-    }
-    void frame(D2D1_RECT_F r, D2D1_COLOR_F c, float rad, float w = 1) {
-        const float k = w / 2;
-        rt->DrawRoundedRectangle(D2D1::RoundedRect({r.left + k, r.top + k, r.right - k, r.bottom - k}, rad, rad), b(c), w);
-    }
-    void dot(float x, float y, float r, D2D1_COLOR_F c) { rt->FillEllipse(D2D1::Ellipse({x, y}, r, r), b(c)); }
-    void line(float x0, float y0, float x1, float y1, D2D1_COLOR_F c, float w = 1) { rt->DrawLine({x0, y0}, {x1, y1}, b(c), w, g_round.Get()); }
-    void gradient(D2D1_RECT_F r, D2D1_POINT_2F p0, D2D1_POINT_2F p1, D2D1_COLOR_F c0, D2D1_COLOR_F c1, float rad = 0) {
-        const D2D1_GRADIENT_STOP stops[2] = {{0, c0}, {1, c1}};
-        ComPtr<ID2D1GradientStopCollection> sc;
-        ComPtr<ID2D1LinearGradientBrush> g;
-        if (FAILED(rt->CreateGradientStopCollection(stops, 2, sc.GetAddressOf())) ||
-            FAILED(rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(p0, p1), sc.Get(), g.GetAddressOf())))
-            return;
-        if (rad > 0) rt->FillRoundedRectangle(D2D1::RoundedRect(r, rad, rad), g.Get());
-        else rt->FillRectangle(r, g.Get());
-    }
-    float text(const std::wstring& s, D2D1_RECT_F r, const Font& f, D2D1_COLOR_F c, DWRITE_TEXT_ALIGNMENT a = DWRITE_TEXT_ALIGNMENT_LEADING,
-               float spacing = 0, bool wrap = false) {
-        auto l = make_layout(s, f, r.right - r.left, r.bottom - r.top, a, spacing, wrap);
-        if (!l) return 0;
-        rt->DrawTextLayout({r.left, r.top}, l.Get(), b(c));
-        DWRITE_TEXT_METRICS m{};
-        l->GetMetrics(&m);
-        return m.widthIncludingTrailingWhitespace;
-    }
-    float measure(const std::wstring& s, const Font& f, float spacing = 0) {
-        auto l = make_layout(s, f, 10000, 100, DWRITE_TEXT_ALIGNMENT_LEADING, spacing, false);
-        DWRITE_TEXT_METRICS m{};
-        if (l) l->GetMetrics(&m);
-        return m.widthIncludingTrailingWhitespace;
-    }
-    void chevron(float x, float y, int dir, D2D1_COLOR_F c) {
-        line(x - dir * 3.5f, y - 6.5f, x + dir * 3.5f, y, c, 2.2f);
-        line(x + dir * 3.5f, y, x - dir * 3.5f, y + 6.5f, c, 2.2f);
-    }
-};
-
 // A keyboard key cap or a controller face button ("@A" / "@B" / "@X" / "@Y"), right edge at `right`;
 // returns its width.
 float glyph(Painter& p, const std::wstring& k, float right, float cy, u32 kind) {
@@ -705,11 +655,38 @@ void draw_row(Painter& p, Ui& u, int i, int r, float y) {
     }
 }
 
+void paint_controls(Painter& p, Ui& u) {
+    const D2D1_RECT_F panel{0, 0, kW, kH};
+    p.gradient(panel, {0, 0}, {0, kH}, col(0x1A1F24, .96f), col(0x0C0E11, .97f), 10);
+    p.frame(panel, col(0xFFFFFF, .09f), 10);
+    p.text(L"DEAD SPACE EXTRACTION", {36, 12, 500, 30}, {L"Bahnschrift", 13, DWRITE_FONT_WEIGHT_SEMI_BOLD}, col(kAccent), DWRITE_TEXT_ALIGNMENT_LEADING, 3.f);
+    p.text(L"CONTROLS", {34, 28, 400, 70}, {L"Bahnschrift", 32, DWRITE_FONT_WEIGHT_BOLD}, col(kText), DWRITE_TEXT_ALIGNMENT_LEADING, 1.f);
+    p.gradient({0, 80, kW, 82}, {0, 0}, {kW * .7f, 0}, col(kAccent, .9f), col(kAccent, 0));
+    static const std::pair<u32, const wchar_t*> tabs[] = {{3, L"PLAYSTATION"}, {2, L"XBOX"}, {1, L"KEYBOARD + MOUSE"}};
+    float x = kW - 32;
+    for (const auto& [d, name] : tabs) {
+        const float w = p.measure(name, kCaps, 1.f) + 28;
+        const D2D1_RECT_F r{x - w, 28, x, 62};
+        const bool sel = d == u.device || (d == 2 && u.device == 4);
+        p.fill(r, col(sel ? kAccent : 0xFFFFFF, sel ? .2f : .04f), 5);
+        p.frame(r, sel ? col(kAccent) : col(0xFFFFFF, .14f), 5, sel ? 1.5f : 1.f);
+        p.text(name, r, kCaps, col(sel ? kAccentHi : kText2), DWRITE_TEXT_ALIGNMENT_CENTER, 1.f);
+        u.hits.push_back({r, H_DEVICE, int(d)});
+        x -= w + 8;
+    }
+    paint_control_map(p, u.device, {32, 98, kW - 32, kH - 44});
+    std::wstring foot = u.pad ? (u.pad_kind == 3 ? L"○  back     L1 / R1  other device" : L"B  back     LB / RB  other device")
+                              : (u.embedded ? L"Esc  back     ← →  other device" : L"F1 or Esc  back to the game     ← →  other device");
+    if (u.device <= 1) foot += L"     Keys can be changed in keybindings.txt";
+    p.text(foot, {32, kH - 38, kW - 32, kH - 12}, kSmall, col(kText2), DWRITE_TEXT_ALIGNMENT_CENTER);
+}
+
 void paint(ID2D1RenderTarget* rt, Ui& u) {
     Painter p{rt};
     if (FAILED(rt->CreateSolidColorBrush(col(0), p.br.GetAddressOf()))) return;
     rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     u.hits.clear();
+    if (u.modal == 4) return paint_controls(p, u);
     const D2D1_RECT_F panel{0, 0, kW, kH};
     if (u.modal == 3) {  // a system message of the game: the box alone, over the dimmed picture
         const D2D1_RECT_F box{kW / 2 - 330, kH / 2 - 130, kW / 2 + 330, kH / 2 + 130};
@@ -760,7 +737,7 @@ void paint(ID2D1RenderTarget* rt, Ui& u) {
     const float cx0 = kTabW + 32, cx1 = kW - 32;
     p.text(widen(kTabs[u.tab]), {cx0, kHead + 16, cx1, kHead + 50}, {L"Bahnschrift", 22, DWRITE_FONT_WEIGHT_SEMI_BOLD}, col(kText),
            DWRITE_TEXT_ALIGNMENT_LEADING, 1.5f);
-    p.text(L"Changes apply the next time the game starts", {cx0, kHead + 16, cx1, kHead + 50}, kTiny, col(kText3), DWRITE_TEXT_ALIGNMENT_TRAILING);
+    p.text(u.embedded ? L"Used when the game starts" : L"Changes apply the next time the game starts", {cx0, kHead + 16, cx1, kHead + 50}, kTiny, col(kText3), DWRITE_TEXT_ALIGNMENT_TRAILING);
     const auto rows = rows_of(u.tab);
     for (size_t r = 0; r < rows.size(); r++) draw_row(p, u, rows[r], int(r), kHead + 62 + float(r) * kRowStep);
     const float dy = kH - kFoot - 56;
@@ -770,7 +747,7 @@ void paint(ID2D1RenderTarget* rt, Ui& u) {
     // footer
     const float fy = kH - kFoot + 18, bh = 40;
     const int n = int(rows.size()), btn = u.focus - n;
-    button(p, u, {32, fy, 232, fy + bh}, L"EXIT TO DESKTOP", 2, btn == kBtnExit && !u.modal, H_BUTTON, kBtnExit);
+    if (!u.embedded) button(p, u, {32, fy, 232, fy + bh}, L"EXIT TO DESKTOP", 2, btn == kBtnExit && !u.modal, H_BUTTON, kBtnExit);
     button(p, u, {kW - 344, fy, kW - 194, fy + bh}, L"CANCEL", 1, btn == kBtnCancel && !u.modal, H_BUTTON, kBtnCancel);
     button(p, u, {kW - 182, fy, kW - 32, fy + bh}, L"SAVE", 0, btn == kBtnSave && !u.modal, H_BUTTON, kBtnSave);
     const int d = dirty(u);
@@ -799,7 +776,7 @@ void paint(ID2D1RenderTarget* rt, Ui& u) {
 
 const Hit* hit_at(const Ui& u, float x, float y) {
     for (auto it = u.hits.rbegin(); it != u.hits.rend(); ++it)
-        if (inside(it->r, x, y) && (!u.modal || it->kind == H_MODAL)) return &*it;
+        if (inside(it->r, x, y) && (!u.modal || it->kind == H_MODAL || it->kind == H_DEVICE)) return &*it;
     return nullptr;
 }
 
@@ -829,8 +806,108 @@ Act click(Ui& u, float x, float y) {
     case H_RIGHT: u.focus = h.a, step(u, rows[size_t(h.a)], h.kind == H_LEFT ? -1 : 1); break;
     case H_BUTTON: u.focus = int(rows.size()) + h.a; return press(u, K_OK);
     case H_MODAL: u.modal_focus = h.a; return press(u, K_OK);
+    case H_DEVICE: u.device = u32(h.a), u.device_chosen = true; break;
     }
     return Act::None;
+}
+
+// ---- input shared by the overlay's window and the launcher's ----
+
+// A key; `swallow`: the character it types starts an edit and is not part of it. False: not one of the panel's.
+bool key_down(Ui& u, WPARAM w, Act& a, bool& swallow) {
+    a = Act::None;
+    u.pad = false;
+    if (u.editing && w != VK_F10) {
+        if (w == VK_RETURN) commit_edit(u);
+        else if (w == VK_ESCAPE) u.editing = false;
+        else if (w == 'V' && GetKeyState(VK_CONTROL) < 0 && OpenClipboard(nullptr)) {
+            if (HANDLE h = GetClipboardData(CF_UNICODETEXT))
+                if (const auto* t = static_cast<const wchar_t*>(GlobalLock(h))) {
+                    for (; *t && *t >= 32; t++) u.edit += narrow(std::wstring(1, *t));
+                    GlobalUnlock(h);
+                }
+            CloseClipboard();
+        } else if (w == VK_BACK && !u.edit.empty()) {
+            u.edit.pop_back();
+            while (!u.edit.empty() && (u8(u.edit.back()) & 0xC0) == 0x80) u.edit.pop_back();  // a whole UTF-8 character
+        }
+        return true;
+    }
+    const bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
+    int k = -1;
+    switch (w) {
+    case VK_UP: k = K_UP; break;
+    case VK_DOWN: k = K_DOWN; break;
+    case VK_LEFT: k = K_LEFT; break;
+    case VK_RIGHT: k = K_RIGHT; break;
+    case VK_RETURN:
+    case VK_SPACE: k = K_OK; break;
+    case VK_F1: k = u.modal == 4 ? K_BACK : -1; break;
+    case VK_ESCAPE:
+    case VK_F10: k = K_BACK; break;
+    case VK_TAB: k = shift ? K_PREV : K_NEXT; break;
+    case VK_PRIOR:
+    case 'Q': k = K_PREV; break;
+    case VK_NEXT:
+    case 'E': k = K_NEXT; break;
+    case VK_DELETE:
+    case VK_BACK: k = K_DEFAULT; break;
+    case 'S': k = ctrl ? K_SAVE : -1; break;
+    }
+    if (k < 0) return false;
+    a = press(u, Key(k));
+    swallow = u.editing;  // the key that started editing is not typed into the field
+    return true;
+}
+
+bool typed(Ui& u, WPARAM w, bool& swallow) {
+    if (swallow) {
+        swallow = false;
+        if (w == L' ') return false;
+    }
+    if (!u.editing || w < 32 || w == 127) return false;
+    u.edit += narrow(std::wstring(1, wchar_t(w)));
+    return true;
+}
+
+bool wheel(Ui& u, float x, float y, int delta) {  // over a value: steps it
+    const Hit* hp = hit_at(u, x, y);
+    if (!hp || u.editing || u.modal || (hp->kind != H_ROW && hp->kind != H_LEFT && hp->kind != H_RIGHT)) return false;
+    const int row = hp->a, i = rows_of(u.tab)[size_t(row)];
+    u.focus = row;
+    if (kSettings[i].kind == Kind::Choice || kSettings[i].kind == Kind::Number) step(u, i, delta > 0 ? 1 : -1);
+    return true;
+}
+
+}  // namespace
+
+u32 PadRepeat::poll(u32* kind) {
+    const u32 b = hle::pad0_menu_buttons(kind);
+    u32 pressed = b & ~prev;
+    constexpr u32 dirs = hle::MENU_UP | hle::MENU_DOWN | hle::MENU_LEFT | hle::MENU_RIGHT;
+    const u64 now = GetTickCount64();
+    if (b & dirs) {  // held: repeats after 380 ms, every 90 ms
+        if (pressed & dirs) repeat_at = now + 380;
+        else if (now >= repeat_at) pressed |= b & dirs, repeat_at = now + 90;
+    }
+    prev = b;
+    return pressed;
+}
+
+namespace {
+
+// Newly pressed controller buttons as the panel's keys.
+Act pad_press(Ui& u, u32 pressed, u32 kind) {
+    u.pad = true;
+    if (kind) u.pad_kind = kind;
+    if (u.modal == 4 && kind && !u.device_chosen) u.device = kind;
+    static const std::pair<u32, Key> map[] = {{hle::MENU_UP, K_UP},     {hle::MENU_DOWN, K_DOWN},       {hle::MENU_LEFT, K_LEFT}, {hle::MENU_RIGHT, K_RIGHT},
+                                              {hle::MENU_A, K_OK},      {hle::MENU_B, K_BACK},          {hle::MENU_BACK, K_BACK}, {hle::MENU_Y, K_SAVE},
+                                              {hle::MENU_START, K_SAVE}, {hle::MENU_X, K_DEFAULT},      {hle::MENU_LB, K_PREV},   {hle::MENU_RB, K_NEXT}};
+    Act a = Act::None;
+    for (const auto& [bit, k] : map)
+        if ((pressed & bit) && a == Act::None) a = press(u, k);
+    return a;
 }
 
 // ---- the window: a dimming layer over the game window's client area and the panel above it ----
@@ -847,9 +924,8 @@ struct Window {
     ComPtr<ID2D1DCRenderTarget> rt;
     Ui ui;
     bool done = false, saved = false, swallow_char = false;
-    u32 pad_prev = 0;
-    u64 repeat_at = 0;
-    float mouse_x = -1, mouse_y = -1;
+    PadRepeat pad;
+    float mouse_x = -1, mouse_y = -1, moved = 0;
 };
 Window* g_win = nullptr;
 
@@ -885,23 +961,9 @@ void act(Window& v, Act a) {
 
 void poll_pad(Window& v) {
     u32 kind = 0;
-    const u32 b = hle::pad0_menu_buttons(&kind);
-    u32 pressed = b & ~v.pad_prev;
-    constexpr u32 dirs = hle::MENU_UP | hle::MENU_DOWN | hle::MENU_LEFT | hle::MENU_RIGHT;
-    const u64 now = GetTickCount64();
-    if (b & dirs) {  // held: repeats after 380 ms, every 90 ms
-        if (pressed & dirs) v.repeat_at = now + 380;
-        else if (now >= v.repeat_at) pressed |= b & dirs, v.repeat_at = now + 90;
-    }
-    v.pad_prev = b;
+    const u32 pressed = v.pad.poll(&kind);
     if (!pressed) return;
-    v.ui.pad = true;
-    if (kind) v.ui.pad_kind = kind;
-    static const std::pair<u32, Key> map[] = {{hle::MENU_UP, K_UP},     {hle::MENU_DOWN, K_DOWN},       {hle::MENU_LEFT, K_LEFT}, {hle::MENU_RIGHT, K_RIGHT},
-                                              {hle::MENU_A, K_OK},      {hle::MENU_B, K_BACK},          {hle::MENU_BACK, K_BACK}, {hle::MENU_Y, K_SAVE},
-                                              {hle::MENU_START, K_SAVE}, {hle::MENU_X, K_DEFAULT},      {hle::MENU_LB, K_PREV},   {hle::MENU_RB, K_NEXT}};
-    for (const auto& [bit, key] : map)
-        if ((pressed & bit) && !v.done) act(v, press(v.ui, key));
+    act(v, pad_press(v.ui, pressed, kind));
     present(v);
 }
 
@@ -913,58 +975,24 @@ LRESULT CALLBACK panel_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN: {
         if (msg == WM_SYSKEYDOWN && w != VK_F10) break;  // Alt+F4 and the like: Windows' handling
-        u.pad = false;
-        if (u.editing && w != VK_F10) {
-            if (w == VK_RETURN) commit_edit(u);
-            else if (w == VK_ESCAPE) u.editing = false;
-            else if (w == VK_BACK && !u.edit.empty()) {
-                u.edit.pop_back();
-                while (!u.edit.empty() && (u8(u.edit.back()) & 0xC0) == 0x80) u.edit.pop_back();  // a whole UTF-8 character
-            }
-            present(*v);
-            return 0;
-        }
-        const bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
-        int k = -1;
-        switch (w) {
-        case VK_UP: k = K_UP; break;
-        case VK_DOWN: k = K_DOWN; break;
-        case VK_LEFT: k = K_LEFT; break;
-        case VK_RIGHT: k = K_RIGHT; break;
-        case VK_RETURN:
-        case VK_SPACE: k = K_OK; break;
-        case VK_ESCAPE:
-        case VK_F10: k = K_BACK; break;
-        case VK_TAB: k = shift ? K_PREV : K_NEXT; break;
-        case VK_PRIOR:
-        case 'Q': k = K_PREV; break;
-        case VK_NEXT:
-        case 'E': k = K_NEXT; break;
-        case VK_DELETE:
-        case VK_BACK: k = K_DEFAULT; break;
-        case 'S': k = ctrl ? K_SAVE : -1; break;
-        }
-        if (k >= 0) {
-            act(*v, press(u, Key(k)));
-            v->swallow_char = u.editing;  // the key that started editing is not typed into the field
-            present(*v);
-        }
+        Act a;
+        if (!key_down(u, w, a, v->swallow_char)) return 0;
+        act(*v, a);
+        present(*v);
         return 0;
     }
     case WM_CHAR:
-        if (v->swallow_char) {
-            v->swallow_char = false;
-            if (w == L' ') return 0;
-        }
-        if (u.editing && w >= 32 && w != 127) {
-            u.edit += narrow(std::wstring(1, wchar_t(w)));
-            present(*v);
-        }
+        if (typed(u, w, v->swallow_char)) present(*v);
         return 0;
     case WM_MOUSEMOVE: {
         const float x = float(GET_X_LPARAM(l)) / v->s, y = float(GET_Y_LPARAM(l)) / v->s;
         if (x == v->mouse_x && y == v->mouse_y) return 0;
+        if (v->mouse_x >= 0) v->moved += std::abs(x - v->mouse_x) + std::abs(y - v->mouse_y);
         v->mouse_x = x, v->mouse_y = y;
+        if (u.modal == 4 && !u.device_chosen && u.device != 1 && v->moved > 60) {  // the player moved to the mouse
+            u.device = 1, u.pad = false;
+            present(*v);
+        }
         const bool was_pad = u.pad;
         u.pad = false;
         if (hover(u, x, y) || was_pad) present(*v);
@@ -978,13 +1006,7 @@ LRESULT CALLBACK panel_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_MOUSEWHEEL: {  // over a value: steps it
         POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
         ScreenToClient(h, &pt);
-        const Hit* hp = hit_at(u, float(pt.x) / v->s, float(pt.y) / v->s);
-        if (hp && !u.editing && !u.modal && (hp->kind == H_ROW || hp->kind == H_LEFT || hp->kind == H_RIGHT)) {
-            const int row = hp->a, i = rows_of(u.tab)[size_t(row)];
-            u.focus = row;
-            if (kSettings[i].kind == Kind::Choice || kSettings[i].kind == Kind::Number) step(u, i, GET_WHEEL_DELTA_WPARAM(w) > 0 ? 1 : -1);
-            present(*v);
-        }
+        if (wheel(u, float(pt.x) / v->s, float(pt.y) / v->s, GET_WHEEL_DELTA_WPARAM(w))) present(*v);
         return 0;
     }
     case WM_TIMER:
@@ -992,7 +1014,7 @@ LRESULT CALLBACK panel_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         poll_pad(*v);
         return 0;
     case WM_CLOSE:
-        act(*v, u.modal == 3 ? press(u, K_BACK) : close_request(u));
+        act(*v, u.modal >= 3 ? press(u, K_BACK) : close_request(u));
         present(*v);
         return 0;
     case WM_SETCURSOR: SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512))); return TRUE;
@@ -1006,7 +1028,7 @@ LRESULT CALLBACK back_proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     return DefWindowProcW(h, msg, w, l);
 }
 
-const Ui* g_preset = nullptr;  // show_message: the message for the window being opened (window thread)
+const Ui* g_preset = nullptr;  // show_message, show_controls: what the window being opened shows (window thread)
 int g_message_result = 0;
 
 }  // namespace
@@ -1026,6 +1048,19 @@ int show_message(void* owner_hwnd, const std::string& text, int buttons, bool (*
     g_preset = nullptr;
     g_message_closed = nullptr;
     return g_message_result;
+}
+
+// F1: the control map over the game picture. A running level waits in its pause menu meanwhile.
+void show_controls(void* owner_hwnd) {
+    if (g_dialog_open.load()) return;
+    Ui preset;
+    preset.modal = 4;
+    preset.device = hle::pad0_prompt_device();
+    hle::pad_control_map_opened();
+    g_preset = &preset;
+    show_dialog(owner_hwnd);
+    g_preset = nullptr;
+    hle::pad_control_map_closed();
 }
 
 void show_dialog(void* owner_hwnd) {
@@ -1054,7 +1089,9 @@ void show_dialog(void* owner_hwnd) {
     init_ui(v.ui);
     const bool message = g_preset != nullptr;
     if (message) {
-        v.ui.modal = 3;
+        v.ui.modal = g_preset->modal;
+        v.ui.device = g_preset->device;
+        v.ui.pad = v.ui.modal == 4 && v.ui.device > 1;
         v.ui.modal_focus = g_preset->modal_focus;
         v.ui.msg_text = g_preset->msg_text;
         v.ui.msg_buttons = g_preset->msg_buttons;
@@ -1092,7 +1129,7 @@ void show_dialog(void* owner_hwnd) {
     }
     v.old = SelectObject(v.mem, v.dib);
     u32 kind = 0;
-    v.pad_prev = hle::pad0_menu_buttons(&kind);  // buttons held now do not count as presses
+    v.pad.prev = hle::pad0_menu_buttons(&kind);  // buttons held now do not count as presses
     if (kind) v.ui.pad_kind = kind;
     g_win = &v;
     if (owner) EnableWindow(owner, FALSE);  // the mouse look frees the cursor itself (dialog_open)
@@ -1103,6 +1140,7 @@ void show_dialog(void* owner_hwnd) {
     SetFocus(v.wnd);
     SetTimer(v.wnd, 1, 15, nullptr);  // the controller
     if (!message) log(Log::Info, "settings: window open (F10), %dx%d at scale %.2f", v.w, v.h, double(v.s));
+    if (v.ui.modal == 4) log(Log::Info, "settings: control map open (F1), device %u", v.ui.device);
     MSG msg;
     while (!v.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (msg.message >= WM_KEYFIRST && msg.message <= WM_KEYLAST && msg.hwnd != v.wnd) msg.hwnd = v.wnd;  // keys are the panel's
@@ -1139,21 +1177,24 @@ void render_preview(const std::string& out_dir, const std::string& background) {
             bg->GetSize(&bw, &bh);
         else bg.Reset();
     }
-    struct Shot { const char* name; int tab, focus, modal; bool edit, pad, change; UINT w, h; };
+    struct Shot { const char* name; int tab, focus, modal; bool edit, pad, change; UINT w, h; u32 device = 1; };
     const Shot shots[] = {{"display", 0, 0, 0, false, false, false, 1920, 1080},  {"picture", 1, 1, 0, false, false, true, 1920, 1080},
                           {"performance", 2, 1, 0, false, true, false, 1920, 1080}, {"input_ps", 3, 1, 0, false, true, false, 1920, 1080},
                           {"sound", 3, 0, 0, false, false, false, 1920, 1080},    {"edit", 1, 2, 0, true, false, false, 1920, 1080},
                           {"save_button", 0, 7, 0, false, false, true, 1920, 1080}, {"exit", 0, 5, 1, false, false, false, 1920, 1080},
                           {"discard", 0, 0, 2, false, false, true, 1920, 1080},   {"display_4k", 0, 2, 0, false, false, false, 3840, 2160},
                           {"window_720p", 1, 0, 0, false, false, false, 1280, 720}, {"message_notice", 0, 0, 3, false, false, false, 1280, 720},
-                          {"message_yesno", 0, 0, 3, false, false, false, 1920, 1080}};
+                          {"message_yesno", 0, 0, 3, false, false, false, 1920, 1080}, {"advanced", 4, 8, 0, false, false, false, 1920, 1080},
+                          {"controls_kbm", 0, 0, 4, false, false, false, 1920, 1080, 1}, {"controls_xbox", 0, 0, 4, false, true, false, 1920, 1080, 2},
+                          {"controls_ps", 0, 0, 4, false, true, false, 1920, 1080, 3}};
     std::error_code ec;
     std::filesystem::create_directories(out_dir, ec);
     for (const Shot& sh : shots) {
         Ui u;
         init_ui(u);
         u.tab = sh.tab, u.focus = sh.focus, u.modal = sh.modal, u.pad = sh.pad;
-        if (std::string(sh.name) == "input_ps") u.pad_kind = 3;
+        u.device = sh.device;
+        if (std::string(sh.name) == "input_ps" || sh.device == 3) u.pad_kind = 3;
         if (sh.change) step(u, rows_of(u.tab)[0], +1);
         if (sh.edit) u.editing = true, u.edit = "0.3";
         if (sh.modal == 3) {
@@ -1195,7 +1236,49 @@ void render_preview(const std::string& out_dir, const std::string& background) {
         std::printf("%s %s\n", ok ? "wrote" : "FAILED", narrow(path).c_str());
     }
 }
+
+// ---- a page of the launcher ----
+
+Page::Page(bool controls) : ui(std::make_unique<Ui>()) {
+    init_ui(*ui);
+    ui->embedded = true;
+    if (controls) ui->modal = 4, ui->device = hle::pad0_prompt_device();
+}
+Page::~Page() = default;
+void Page::draw(ID2D1RenderTarget* rt) { paint(rt, *ui); }
+bool Page::size(float& w, float& h) { w = kW, h = kH; return true; }
+void Page::done(int act) {
+    if (act == int(Act::Save)) save_values(*ui);
+    if (act != int(Act::None)) closed = true;
+}
+bool Page::key(WPARAM w) {
+    Act a;
+    if (!key_down(*ui, w, a, swallow)) return false;
+    done(int(a));
+    return true;
+}
+bool Page::character(WPARAM w) { return typed(*ui, w, swallow); }
+bool Page::move(float x, float y) { ui->pad = false; return hover(*ui, x, y); }
+void Page::button_down(float x, float y) { ui->pad = false; done(int(click(*ui, x, y))); }
+bool Page::scroll(float x, float y, int delta) { return wheel(*ui, x, y, delta); }
+void Page::pad(u32 pressed, u32 kind) { done(int(pad_press(*ui, pressed, kind))); }
+void Page::close() { done(int(ui->modal >= 3 ? press(*ui, K_BACK) : close_request(*ui))); }
+
+// A setting as its row shows it (the launcher's status line).
+std::wstring shown_value(const char* key) {
+    for (const Setting& s : kSettings) {
+        if (std::string(s.key) != key) continue;
+        std::string v = effective(s);
+        if (v.empty()) v = s.def;
+        if (s.kind == Kind::Bool) return is_on(v) ? L"on" : L"off";
+        for (const Choice& c : parse_choices(s.spec))
+            if (c.value == v) return widen(c.label);
+        return widen(v);
+    }
+    return {};
+}
 #else
+void show_controls(void*) {}
 int show_message(void*, const std::string&, int, bool (*)()) { return 0; }
 void show_dialog(void*) {}
 void render_preview(const std::string&, const std::string&) {}

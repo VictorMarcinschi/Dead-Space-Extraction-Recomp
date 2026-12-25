@@ -37,8 +37,8 @@ extern std::atomic<u32> g_rt_off;  // rsx_d3d12.cpp: RTAO / RTSHADOW / RTREFLECT
 std::atomic<int> g_mouse_wheel{0};  // wheel notches from the game window (rsx_present_d3d12.cpp)
 std::atomic<int> g_mouse_raw_x{0}, g_mouse_raw_y{0};  // raw mouse counts (WM_INPUT, same window)
 std::atomic<bool> g_mouse_raw{false};
-// F1 (window procedure, rsx_present_d3d12.cpp): the mouse is detached from the game — cursor free
-// and visible, no mouse look, no mouse buttons — until F1 again (owner: the snipping tool).
+// F2 (window procedure, rsx_present_d3d12.cpp; F1 before the control map took that key): the mouse is detached
+// from the game — cursor free and visible, no mouse look, no mouse buttons — until F2 again (the snipping tool).
 std::atomic<bool> g_mouse_detached{false};
 }
 
@@ -108,7 +108,7 @@ struct HostPad {
 std::mutex g_host_mutex;
 HostPad g_host;
 std::atomic<u32> g_active_device{0};  // pad0_active_device(): the source of the last non-neutral input
-std::atomic<bool> g_host_thread_started{false}, g_host_ready{false};
+std::atomic<bool> g_host_thread_started{false}, g_host_ready{false}, g_host_stop{false}, g_host_stopped{false};
 std::atomic<u32> g_rumble_request{0};  // large motor (0..255) << 8 | small motor (0 / 1), from cellPadSetActDirect
 std::atomic<s64> g_rumble_call_ms{-1000000};  // when the game last called cellPadSetActDirect for port 0 (steady clock, ms)
 
@@ -375,6 +375,12 @@ void host_pad_thread() {
             }
             sent_to = cur;
         }
+        if (g_host_stop.load()) {
+            for (const OpenPad& p : pads) SDL_CloseGamepad(p.gp);
+            SDL_Quit();
+            g_host_stopped = true;
+            return;
+        }
         precise_sleep_for(std::chrono::milliseconds(2));
     }
 }
@@ -564,6 +570,8 @@ void poll_pad_live(double now) {
         }
         else if (item == "dump") g_live_dump = true;
         else if (item == "window=show" || item == "window=hide") present_window_request(item == "window=show");  // (live control)
+        else if (item == "map=open") pad_control_map_opened();  // what F1 does to a running level (headless: no window)
+        else if (item == "map=close") pad_control_map_closed();
         else if (item.rfind("feed=", 0) == 0) feed_fps_request(std::atof(item.c_str() + 5));  // (the live view's rate)
         else if (item.rfind("rtoff=", 0) == 0) {  // the ray-traced features off, as F5-F7: bit 0 RTAO, 1 RTSHADOW, 2 RTREFLECT
             g_rt_off.store(u32(std::strtoul(item.c_str() + 6, nullptr, 0)) & 7u, std::memory_order_relaxed);
@@ -628,7 +636,7 @@ void apply_pad_script(PadState& s) {
 #ifdef _WIN32
 // Keyboard + mouse on port 0 while a window of this process has focus: a modern FPS layout over
 // the game's default control scheme. The keys are in one table, kKbmActions (below), which
-// <user>/keybindings.txt can override; mouse look is on by default (F1 frees the cursor).
+// <user>/keybindings.txt can override; mouse look is on by default (F2 frees the cursor).
 bool our_window_focused() {
     HWND w = GetForegroundWindow();
     DWORD pid = 0;
@@ -719,7 +727,7 @@ std::atomic<u32> g_r2_player_info{0};
 struct LookTest { f64 a, b; f32 x, y; };
 
 struct MouseLook {
-    bool want = true;  // F1 toggles; applied while our window has focus
+    bool want = true;  // F2 toggles; applied while our window has focus
     bool on = false, f1_was_down = false;
     LookAxis yaw, pitch;
     std::chrono::steady_clock::time_point last{};
@@ -754,10 +762,10 @@ void capture_cursor(bool on) {
 // the keys of the actions it names. A key keeps the control it pressed until it is released, so
 // Esc opening the pause menu as START does not turn into the menu's back while still held.
 // Key names: A-Z, 0-9, Space Enter Esc Tab Backspace Shift LShift RShift Ctrl LCtrl RCtrl Alt
-// LAlt RAlt CapsLock Up Down Left Right Insert Delete Home End PageUp PageDown F2 F3 F4 F8 F10
+// LAlt RAlt CapsLock Up Down Left Right Insert Delete Home End PageUp PageDown F3 F4 F8
 // Num0-Num9 Minus Equals LBracket RBracket Backslash Semicolon Quote Comma Period Slash Backquote,
 // Mouse1 (left) Mouse2 (right) Mouse3 (middle) Mouse4 Mouse5 (side buttons), WheelUp WheelDown
-// (one 120 ms press per notch). F1, F5-F7, F9, F11 and F12 stay the runtime's.
+// (one 120 ms press per notch). F1, F2, F5-F7, F9, F10, F11 and F12 stay the runtime's.
 // R2's default controls (Options > Controls, "Default Controls" preset, campaign): R1 primary fire,
 // L1 zoom (held), R2 alt fire, L2 sprint / crouch ("Combine Sprint & Crouch" on: hold = sprint,
 // tap = crouch), triangle weapon select (two weapons: a press switches), circle use grenade, cross
@@ -776,6 +784,7 @@ enum class PadOut : u8 {
     // R2's crouch tap (owner 2026-10-29: tapping Shift crouched)
     L2Hold,
     Shake,  // the motion sensor reads as a shaken controller while held (apply_kbm_bindings, shake_sensors)
+    RsUp, RsDown,  // the right stick pushed up / down
 };
 struct KbmAction {
     const char* name;   // keybindings.txt
@@ -814,14 +823,16 @@ constexpr KbmAction kKbmActions[] = {
 // Play > wireless controller" page: R1 fire, R2 alt-fire mode, L1 / square reload, d-pad change weapon,
 // L2 melee, cross Kinesis, circle held = faster reticule, START pause. "Gameplay" = a level is loaded
 // and the game is not paused; before a level and in the pause menu (dse_paused) the menu column applies:
-// the left button confirms, and the pause key clicks the pause menu's bottom button (g_menu_click_ms). Stasis is not on the pages read so far: triangle is a guess.
+// the left button confirms, and the pause key clicks the pause menu's bottom button (g_menu_click_ms). The game's
+// play tips add: triangle Stasis, the right stick's up / down the Ripper's blade distance.
 constexpr KbmAction kKbmActionsDse[] = {
     {"fire", "fire (R1); menus before a level: confirm (cross)", PadOut::R1, PadOut::Cross, "Mouse1"},
     {"alt_fire", "alt-fire mode (R2)", PadOut::R2, PadOut::None, "Mouse2"},
     {"reload", "reload (L1)", PadOut::L1, PadOut::None, "R"},
+    {"reload_alt", "reload (square)", PadOut::Square, PadOut::None, "C"},
     {"melee", "melee strike (L2)", PadOut::L2, PadOut::None, "Mouse3, V, F"},
     {"kinesis", "Kinesis: pull / drop (cross)", PadOut::Cross, PadOut::None, "E"},
-    {"stasis", "triangle (Stasis: a guess)", PadOut::Triangle, PadOut::None, "Q"},
+    {"stasis", "Stasis; clear a profile in the menus (triangle)", PadOut::Triangle, PadOut::Triangle, "Q"},
     {"fast_reticule", "faster reticule, held (circle)", PadOut::Circle, PadOut::None, "Shift"},
     {"weapon_up", "change weapon (d-pad up)", PadOut::Up, PadOut::Up, "Up, W, WheelUp"},
     {"weapon_down", "change weapon (d-pad down)", PadOut::Down, PadOut::Down, "Down, S, WheelDown"},
@@ -830,8 +841,10 @@ constexpr KbmAction kKbmActionsDse[] = {
     {"pause", "pause menu (START); menus before a level: back (circle)", PadOut::Start, PadOut::Circle, "Esc"},
     {"menu_confirm", "confirm (cross; START too before a level: the title screen)", PadOut::Cross, PadOut::CrossStart, "Enter, Space"},
     {"menu_back", "back (circle)", PadOut::Circle, PadOut::Circle, "Backspace"},
-    {"select", "SELECT", PadOut::Select, PadOut::Select, "Tab"},
+    {"select", "RIG status (SELECT)", PadOut::Select, PadOut::Select, "Tab"},
     {"shake", "shake the controller (the motion sensor), held", PadOut::Shake, PadOut::Shake, "X"},
+    {"blade_out", "Ripper blade further out (right stick up)", PadOut::RsUp, PadOut::None, "T"},
+    {"blade_in", "Ripper blade closer (right stick down)", PadOut::RsDown, PadOut::None, "G"},
 };
 // The game is one whose mouse moves an on-screen pointer (set from PARAM.SFO's TITLE_ID at first use).
 bool pad_pointer_title() {
@@ -852,7 +865,7 @@ constexpr KeyName kKeyNames[] = {
     {"RCtrl", VK_RCONTROL}, {"Alt", VK_MENU}, {"LAlt", VK_LMENU}, {"RAlt", VK_RMENU}, {"CapsLock", VK_CAPITAL},
     {"Up", VK_UP}, {"Down", VK_DOWN}, {"Left", VK_LEFT}, {"Right", VK_RIGHT}, {"Insert", VK_INSERT}, {"Delete", VK_DELETE},
     {"Home", VK_HOME}, {"End", VK_END}, {"PageUp", VK_PRIOR}, {"PageDown", VK_NEXT},
-    {"F2", VK_F2}, {"F3", VK_F3}, {"F4", VK_F4}, {"F8", VK_F8}, {"F10", VK_F10},
+    {"F3", VK_F3}, {"F4", VK_F4}, {"F8", VK_F8},
     {"Minus", VK_OEM_MINUS}, {"Equals", VK_OEM_PLUS}, {"LBracket", VK_OEM_4}, {"RBracket", VK_OEM_6}, {"Backslash", VK_OEM_5},
     {"Semicolon", VK_OEM_1}, {"Quote", VK_OEM_7}, {"Comma", VK_OEM_COMMA}, {"Period", VK_OEM_PERIOD}, {"Slash", VK_OEM_2},
     {"Backquote", VK_OEM_3},
@@ -898,10 +911,10 @@ void write_default_bindings(const std::string& path) {
                  "# Dead Space Extraction keyboard / mouse bindings: action = key, key, ...  (\"none\" = unbound)\n"
                  "# Delete this file to get the defaults back. Keys: A-Z 0-9 Space Enter Esc Tab Backspace\n"
                  "# Shift LShift RShift Ctrl LCtrl RCtrl Alt LAlt RAlt CapsLock Up Down Left Right Insert\n"
-                 "# Delete Home End PageUp PageDown F2 F3 F4 F8 F10 Num0-Num9 Minus Equals LBracket RBracket\n"
+                 "# Delete Home End PageUp PageDown F3 F4 F8 Num0-Num9 Minus Equals LBracket RBracket\n"
                  "# Backslash Semicolon Quote Comma Period Slash Backquote Mouse1 (left) Mouse2 (right)\n"
-                 "# Mouse3 (middle) Mouse4 Mouse5 (side) WheelUp WheelDown. F1 (free the mouse), F5-F7,\n"
-                 "# F9, F11 and F12 belong to the runtime.\n\n");
+                 "# Mouse3 (middle) Mouse4 Mouse5 (side) WheelUp WheelDown. F1 (control map), F2 (free the\n"
+                 "# mouse), F5-F7, F9, F10 (settings), F11 and F12 belong to the runtime.\n\n");
     for (size_t i = 0; i < kbm_n(); i++) if (const KbmAction& a = kbm_tab()[i]; true) std::fprintf(f, "%-14s = %-24s # %s\n", a.name, a.keys, a.what);
     std::fprintf(f, "\n# mouse look: degrees per mouse count (RFOM_MOUSE_SENS wins), 1 = inverted vertical look\n"
                     "mouse_sensitivity = 0.06\ninvert_y = 0\n");
@@ -1038,6 +1051,8 @@ void press_out(PadState& s, PadOut o, int& mx, int& my, bool tap = true, bool fr
     switch (o) {
     case PadOut::None: break;
     case PadOut::Shake: break;  // (not a button: apply_kbm_bindings sets g_shake)
+    case PadOut::RsUp: s.ry = 0; break;
+    case PadOut::RsDown: s.ry = 0xFF; break;
     case PadOut::L2Tap: if (tap) { s.d2 |= BTN_L2; s.l2 = 255; } break;
     case PadOut::SquareTap: if (tap) s.d2 |= BTN_SQUARE; break;
     case PadOut::TriangleTap: if (tap) s.d2 |= BTN_TRIANGLE; break;
@@ -1068,7 +1083,7 @@ void press_out(PadState& s, PadOut o, int& mx, int& my, bool tap = true, bool fr
 }
 
 // The bound keys -> PS3 controls. Real keys only while our window has focus (mouse buttons and the
-// wheel not while F1 has the mouse detached); RFOM_KEY_SCRIPT keys always.
+// wheel not while F2 has the mouse detached); RFOM_KEY_SCRIPT keys always.
 void apply_kbm_bindings(PadState& s, bool focused, bool detached, std::chrono::steady_clock::time_point now) {
     if (g_kbm_keys.empty()) g_kbm_keys = kbm_config().keys;
     bool gameplay = steady_ms(now) - g_r2_player_ms.load() < 250;
@@ -1132,11 +1147,6 @@ void apply_kbm_bindings(PadState& s, bool focused, bool detached, std::chrono::s
                               (k.out == PadOut::L2Hold && now - k.since < std::chrono::milliseconds(400));
         if (down && k.out == PadOut::Shake) g_shake = true;
         if (down || (tap && tap_kind) || min_hold) press_out(s, k.out, mx, my, tap, front);  // (a tap / hold outlasts a quick release)
-    }
-    if (const s64 c = g_menu_click_ms.load()) {  // the pointer is held on the button meanwhile (pad_script_point)
-        const s64 d = steady_ms(now) - c;
-        if (d >= 150 && d < 300) s.d2 |= BTN_CROSS;
-        if (d >= kMenuClickMs) g_menu_click_ms.store(0);
     }
     // pressed keys win on the sticks (both directions held = centre)
     if (mx) s.lx = axis(mx & 1, mx & 2) == 0x80 ? s.lx : axis(mx & 1, mx & 2);
@@ -1232,7 +1242,7 @@ void apply_keyboard_mouse(PadState& s) {
     if (disabled) return;
     load_key_script();
     apply_mouse_script(std::chrono::steady_clock::now());
-    const bool detached = g_mouse_detached.load();  // F1 (toggled in the window procedure)
+    const bool detached = g_mouse_detached.load();  // F2 (toggled in the window procedure)
     // (the settings window, F10: its keys and the cursor are its own while it is open)
     const bool focused = our_window_focused() && !settings::dialog_open();
     if (!focused || detached) {
@@ -1241,7 +1251,7 @@ void apply_keyboard_mouse(PadState& s) {
         g_mouse_raw_x.exchange(0);
         g_mouse_raw_y.exchange(0);
         // (detached and focused: the keyboard still plays; another window focused: nothing. The
-        // keys used to stay live in other windows after F1 — the owner's snipping tool.)
+        // keys used to stay live in other windows after it, a snipping tool for example.)
         // RFOM_KEY_SCRIPT keys still play (headless tests).
         if (!focused && !g_key_script_any) return;
     }
@@ -1506,6 +1516,33 @@ void settings_combo(HostPad& h) {
     else if (h.buttons & HB_BACK) h.buttons &= ~u32(HB_START);
 }
 
+// The control map (F1) over a running level: START is tapped when it opens, so the level waits in its pause menu,
+// and when it closes the pause menu's bottom button (RESUME GAME) is clicked, only if the pause did come up.
+// (steady_ms times; 0 = none.)
+std::atomic<s64> g_start_tap_ms{0}, g_resume_from_ms{0}, g_resume_until_ms{0};
+void timed_presses(PadState& s) {
+#ifdef _WIN32
+    const s64 now = steady_ms(std::chrono::steady_clock::now());
+    if (const s64 t = g_start_tap_ms.load()) {
+        if (now - t < 150) s.d1 |= BTN_START;
+        else g_start_tap_ms.store(0);
+    }
+    if (const s64 until = g_resume_until_ms.load()) {
+        if (now >= g_resume_from_ms.load() && dse_level_state() == 2) {
+            g_resume_until_ms.store(0);
+            g_menu_click_ms.store(now);
+        } else if (now > until) g_resume_until_ms.store(0);
+    }
+    if (const s64 c = g_menu_click_ms.load()) {  // the pointer is held on the button meanwhile (pad_script_point)
+        const s64 d = now - c;
+        if (d >= 150 && d < 300) s.d2 |= BTN_CROSS;
+        if (d >= kMenuClickMs) g_menu_click_ms.store(0);
+    }
+#else
+    (void)s;
+#endif
+}
+
 PadState read_pad(u32 port, Sensors* sensors = nullptr) {
     PadState s;
     if (port == 0) {
@@ -1533,12 +1570,16 @@ PadState read_pad(u32 port, Sensors* sensors = nullptr) {
 #ifdef _WIN32
     if (port == 0) {
         const PadState before = s;
-        const int mouse_before = g_mouse_raw_x.load() + g_mouse_raw_y.load() + g_mouse_wheel.load();
+        // (a nudge of the desk is not the player moving to the mouse: 24 counts within a few polls are)
+        static int mouse_moved = 0;
+        mouse_moved = std::max(0, mouse_moved - 2) + std::abs(g_mouse_raw_x.load()) + std::abs(g_mouse_raw_y.load()) + 24 * std::abs(g_mouse_wheel.load());
         apply_keyboard_mouse(s);  // keys add to the controller; pressed keys win on the sticks
         if (g_pad_log) pad_log_edges(SRC_KBM, pad_log_bits(s) & ~pad_log_bits(before));
-        if (std::memcmp(&before, &s, sizeof s) != 0 || (g_mouse.on && mouse_before != 0)) g_active_device.store(1, std::memory_order_relaxed);
+        if (std::memcmp(&before, &s, sizeof s) != 0 || (g_mouse.on && mouse_moved >= 24)) g_active_device.store(1, std::memory_order_relaxed);
+        mouse_moved = std::min(mouse_moved, 48);
     }
 #endif
+    if (port == 0) timed_presses(s);
     if (port == 0 && (g_pad_live || !g_script.empty())) apply_pad_script(s);  // after the controller: scripted sticks win
     if (port == 0) record_replay(s);
     if (port == 0) {
@@ -2403,7 +2444,7 @@ void r3_aim_hook(PPUContext& ctx, u8* base) {
 }
 } // namespace
 
-// Mouse counts since the last call (pointer titles: the mouse is captured as for mouse look, F1 frees it).
+// Mouse counts since the last call (pointer titles: the mouse is captured as for mouse look, F2 frees it).
 bool pad_pointer_delta(int& dx, int& dy) {
     dx = g_pointer_dx.exchange(0);
     dy = g_pointer_dy.exchange(0);
@@ -2424,6 +2465,183 @@ bool pad_script_point(s32& x, s32& y) {
 u32 pad0_digital_buttons() { return g_pad0_digital.load(std::memory_order_relaxed); }
 
 u32 pad0_active_device() { return g_active_device.load(std::memory_order_relaxed); }
+
+u32 pad0_prompt_device() {
+    if (const u32 d = pad0_active_device()) return d;
+    const HostPad h = host_pad();
+    return h.connected ? h.kind : 1;
+}
+
+void pad_host_start() { start_host_pad(); }
+void pad_host_stop() {
+    if (!g_host_thread_started.load() || env_on("RFOM_NO_PAD")) return;
+    g_host_stop = true;
+    for (int i = 0; i < 100 && !g_host_stopped.load(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+}
+
+void pad_control_map_opened() {
+#ifdef _WIN32
+    g_resume_until_ms.store(0);
+    if (!pad_pointer_title() || dse_level_state() != 1) return;
+    const s64 now = steady_ms(std::chrono::steady_clock::now());
+    g_start_tap_ms.store(now);
+    g_resume_from_ms.store(now + 900);  // (the pause menu has slid in by then)
+    log(Log::Info, "pad: control map over a level: pausing it");
+#endif
+}
+void pad_control_map_closed() {
+#ifdef _WIN32
+    const s64 from = g_resume_from_ms.exchange(0);
+    if (!from) return;
+    const s64 now = steady_ms(std::chrono::steady_clock::now());
+    g_resume_from_ms.store(std::max(from, now + 100));
+    g_resume_until_ms.store(std::max(from, now) + 1500);
+#endif
+}
+
+namespace {
+#ifdef _WIN32
+// The labels of an action's keys, in the order of the binding list.
+std::vector<std::string> action_keys(const char* action) {
+    std::vector<std::string> v;
+    for (const KbmKey& k : kbm_config().keys)
+        if (std::strcmp(kbm_tab()[k.action].name, action) == 0) v.push_back(key_label(k.vk));
+    return v;
+}
+std::string key_spec(const std::string& l) {
+    if (l == "Mouse1") return "mouse:L";
+    if (l == "Mouse2") return "mouse:R";
+    if (l == "Mouse3") return "mouse:M";
+    if (l == "WheelUp" || l == "WheelDown") return "mouse:wheel";
+    return "key:" + l;
+}
+std::string action_spec(const char* action) {
+    const auto k = action_keys(action);
+    return k.empty() ? std::string() : key_spec(k[0]);
+}
+// Up / left / down / right as one glyph: the letter keys if all four have one (WASD), else the first of each.
+std::string weapon_spec() {
+    static const char* const act[4] = {"weapon_up", "weapon_left", "weapon_down", "weapon_right"};
+    std::string first, letters;
+    for (int i = 0; i < 4; i++) {
+        std::string f, l;
+        for (const std::string& k : action_keys(act[i])) {
+            if (k.rfind("Mouse", 0) == 0 || k.rfind("Wheel", 0) == 0) continue;
+            if (f.empty()) f = k;
+            if (l.empty() && k.size() == 1) l = k;
+        }
+        if (f.empty()) return {};
+        first += (i ? "|" : "") + f;
+        if (l.empty()) letters.clear();
+        if (!l.empty() && (i == 0 || !letters.empty())) letters += (i ? "|" : "") + l;
+    }
+    return "quad:" + (std::count(letters.begin(), letters.end(), '|') == 3 ? letters : first);
+}
+#endif
+// A pad's shoulder button for the game's L1 / R1 / L2 / R2, through swap_triggers: {the pad's own place, glyph}.
+std::pair<std::string, std::string> shoulder(u32 device, char side, int n) {
+    if (!env_on("RFOM_PAD_CLASSIC")) n = 3 - n;
+    const bool ps = device == 3;
+    const std::string s(1, side), xbox = s + (n == 1 ? "B" : "T");
+    return {xbox, (n == 1 ? "bumper:" : "trigger:") + (ps ? s + char('0' + n) : xbox)};
+}
+bool motion_pad() { return env_on("RFOM_PAD_GYRO") && host_pad().has_accel; }
+}  // namespace
+
+std::string control_glyph(u32 device, const std::string& b) {
+#ifdef _WIN32
+    if (device <= 1) {
+        static const std::pair<const char*, const char*> acts[] = {{"cross", "kinesis"}, {"circle", "fast_reticule"}, {"square", "reload_alt"},
+            {"triangle", "stasis"}, {"l1", "reload"}, {"l2", "melee"}, {"r1", "fire"}, {"r2", "alt_fire"}, {"start", "pause"},
+            {"start_menu", "menu_confirm"}, {"select", "select"}, {"shake", "shake"}};
+        for (const auto& [n, a] : acts)
+            if (b == n) return action_spec(a);
+        if (b == "ls") return "mouse:move";
+        if (b == "dpad") {  // the wheel reads better than four small keys
+            const auto up = action_keys("weapon_up"), down = action_keys("weapon_down");
+            if (std::count(up.begin(), up.end(), "WheelUp") && std::count(down.begin(), down.end(), "WheelDown")) return "mouse:wheel";
+            return weapon_spec();
+        }
+        if (b == "rs") {
+            const auto u = action_keys("blade_out"), d = action_keys("blade_in");
+            return u.empty() || d.empty() ? std::string() : "pair:" + u[0] + "|" + d[0];
+        }
+        return {};
+    }
+#endif
+    const bool ps = device == 3;
+    if (b == "cross") return ps ? "psface:cross" : "face:A";
+    if (b == "circle") return ps ? "psface:circle" : "face:B";
+    if (b == "square") return ps ? "psface:square" : "face:X";
+    if (b == "triangle") return ps ? "psface:triangle" : "face:Y";
+    if (b == "l1") return shoulder(device, 'L', 1).second;
+    if (b == "l2") return shoulder(device, 'L', 2).second;
+    if (b == "r1") return shoulder(device, 'R', 1).second;
+    if (b == "r2") return shoulder(device, 'R', 2).second;
+    if (b == "ls") return ps ? "stick:L" : "stick:LS";
+    if (b == "rs") return ps ? "vstick:R" : "vstick:RS";
+    if (b == "dpad") return "dpad:all";
+    if (b == "start" || b == "start_menu") return ps ? "pill:OPTIONS" : "menu:";
+    if (b == "select") return ps ? "pill:CREATE" : "view:";
+    if (b == "shake") return motion_pad() ? "shake:" : ps ? "click:L3" : "click:LS";
+    return {};
+}
+
+std::vector<ControlRow> control_map(u32 device) {
+    std::vector<ControlRow> v;
+    auto g = [&](const char* b) { return control_glyph(device, b); };
+    auto add = [&](int group, std::vector<std::string> glyphs, const char* what, const std::string& anchor = {}) {
+        std::erase(glyphs, std::string());
+        if (!glyphs.empty()) v.push_back({group, std::move(glyphs), what, anchor});
+    };
+    if (device <= 1) {
+#ifdef _WIN32
+        add(0, {g("ls")}, "Aim");
+        add(0, {g("r1")}, "Fire");
+        add(0, {g("r2")}, "Alternate fire mode");
+        add(0, {g("l1"), g("square")}, "Reload (again in the marked zone: instant)");
+        add(0, {g("l2")}, "Melee strike");
+        add(0, {g("cross")}, "Kinesis, use, break free from a grab");
+        add(0, {g("triangle")}, "Stasis");
+        add(0, {g("circle")}, "Faster reticule, held");
+        add(0, {g("rs")}, "Ripper blade out / in");
+        std::string wheel;
+        for (const std::string& k : action_keys("weapon_up"))
+            if (k.rfind("Wheel", 0) == 0) wheel = "mouse:wheel";
+        add(1, {weapon_spec(), wheel}, "Change weapon");
+        add(1, {g("shake")}, "Shake (Glow Worm)");
+        add(1, {g("select")}, "RIG status");
+        add(2, {g("start")}, "Pause, resume, back");
+        add(2, {"mouse:L", g("start_menu")}, "Confirm in menus");
+        add(2, {action_spec("menu_back")}, "Back in menus");
+        add(2, {"key:F1"}, "This control map");
+        add(2, {"key:F2"}, "Free the mouse, take it back");
+        add(2, {"key:F10"}, "PC settings, exit to desktop");
+        add(2, {"key:F11"}, "Window / fullscreen");
+#endif
+        return v;
+    }
+    const auto L1 = shoulder(device, 'L', 1), L2 = shoulder(device, 'L', 2), R1 = shoulder(device, 'R', 1), R2 = shoulder(device, 'R', 2);
+    const bool ps = device == 3, upper_l1 = L1.first == "LT", upper_r1 = R1.first == "RT";
+    const char *reload = "Reload (again in the marked zone: instant)", *melee = "Melee strike", *fire = "Fire", *alt = "Alternate fire mode";
+    add(0, {upper_l1 ? L1.second : L2.second}, upper_l1 ? reload : melee, "LT");
+    add(0, {upper_l1 ? L2.second : L1.second}, upper_l1 ? melee : reload, "LB");
+    add(0, {g("select")}, "RIG status", "BACK");
+    if (ps) add(0, {g("dpad")}, "Change weapon", "DPAD");
+    add(0, {g("ls")}, "Aim", "LS");
+    if (!ps) add(0, {g("dpad")}, "Change weapon", "DPAD");
+    add(1, {upper_r1 ? R1.second : R2.second}, upper_r1 ? fire : alt, "RT");
+    add(1, {upper_r1 ? R2.second : R1.second}, upper_r1 ? alt : fire, "RB");
+    add(1, {g("start")}, "Pause menu", "START");
+    add(1, {g("triangle")}, "Stasis", "Y");
+    add(1, {g("circle")}, "Faster reticule, held", "B");
+    add(1, {g("square")}, "Reload", "X");
+    add(1, {g("cross")}, "Kinesis, use, break free from a grab", "A");
+    add(1, {g("rs")}, "Ripper blade out / in", "RS");
+    add(2, {g("shake")}, motion_pad() ? "Shake (Glow Worm)" : "Click a stick to shake (Glow Worm)");
+    add(2, {g("select"), g("start")}, "PC settings, exit to desktop");
+    return v;
+}
 
 u32 pad0_menu_buttons(u32* kind) {
     const HostPad h = host_pad();

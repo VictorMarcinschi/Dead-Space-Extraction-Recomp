@@ -249,7 +249,7 @@ mouse look are unchanged):
 - **Mouse = pointer.** The captured mouse's counts go to `pad_pointer_delta`; `dse_pointer_hook` adds them to
   player 1's pointer record (0x00928A80 only), one count = one display pixel x `RFOM_DSE_MOUSE_SENS`. Added
   after the game's own stick integration of the frame, so **controller and mouse both move it**.
-  `RFOM_DSE_MOUSE_POINTER=0` turns the mouse part off; F1 frees the cursor as before.
+  `RFOM_DSE_MOUSE_POINTER=0` turns the mouse part off; F2 frees the cursor (F1 opens the control map).
 - **Keys** (`userdata\keybindings.txt`, rewritten with these defaults; the old file was the previous layout's):
   left button fire (R1; before a level is loaded: confirm), right button alt-fire (R2), R reload (L1),
   middle button / V / F melee (L2), E Kinesis (cross), Q triangle (a guess for Stasis), Shift faster reticule
@@ -401,3 +401,35 @@ and on an RTX 5080 with no error (dse_idx_fixed_AMD / _NVIDIA). Not run up to th
 **Added:** `RFOM_GPU=<part of a name>` picks the adapter; `RFOM_DRED=1` logs what the GPU was doing when the device
 was lost. Back + Start on the controller opens the settings overlay, which has EXIT TO DESKTOP: both
 used with an Xbox controller in the menus (dse_visible09, 10); the combo has not been pressed inside a level.
+
+## 2026-12-25: button prompts per device, control map on F1, launcher
+
+**Prompts** (`RFOM_PROMPTS=auto|kbm|xbox|ps`, `0` = the game's own; `auto` is the default). The game keeps every button icon in one 512x256
+texture and names an icon in its texts by a token: `(D_...)` for the wireless controller, `(M_...)` for the motion
+controller, `(S_...)` for the navigation controller. `ui_glyphs.cpp` redraws that texture at four times the size for the
+device in use (from `keybindings.txt` for the keyboard) and the texture-pack path swaps it live. Texts that name a button
+in words, or only say "shake", get an icon token instead: `dse_prompt_texts` serves `DATA_DSE/FILELIST.000` with 30
+places changed, each checked by a hash first; the file itself is not touched, and one mismatch drops the whole set.
+English only: the other languages keep their words.
+
+Two things the runs showed: the front end's "clear the selected profile" uses the *motion* controller's triangle, and
+How To Play has two pages about that controller even when none is connected. Those pages now say that it is not used.
+The triangle had no key in the menus; Q (Stasis) sends it there too.
+
+**F1** opens the control map over the picture for the device in use; a running level is paused with START and resumed
+through the menu's RESUME GAME. **F2** frees the mouse (F1 did before).
+
+**Launcher** (`rfom --launcher`): PLAY starts the same program again without that argument, so every switch the
+settings changed is there from the start; the game ends with the launcher and its exit code is passed on.
+
+**Checked:** title screen, profile page, How To Play and the F1 pause and resume in Chapter 1, headless (dse_prompt02 to
+08); the launcher with a hidden
+window (settings changed, saved, PLAY, both processes end together). **Not checked:** any of it in a visible window,
+the prompts inside a level, switching with a real controller.
+
+**Played in a window (dse_visible11, 12; mouse and keyboard):** launcher, menus and Chapter 1 at 60 fps. One prompt was missed:
+when an enemy grabs the player the game shows a large cross, which is not in the icon texture but a 64x64 texture
+of its own. It looks like the letter X, and X is the shake key, while the game wants cross (E). It is now drawn for the
+device too (`kPromptAction`); checked by replaying a capture of that moment for all three devices. The packs hold two more large
+icons, L2 and the motion controller's button, next to it; they appear to be the same prompt for the
+controllers this version does not use, and stay as they are. `rfom-rsx-replay --sfo <PARAM.SFO>` tells the replay which title it draws; with the default (`auto`) add `--loops 6`, as the device is picked at a flip and a single frame is drawn before the first one.

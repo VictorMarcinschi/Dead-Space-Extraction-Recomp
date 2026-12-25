@@ -4617,6 +4617,7 @@ Texture* Renderer::Impl::upload_texture(Core& c, u32 unit, std::string& why) {
                 log(Log::Info, "texpack: the %ux%u texture at %08X changes every frame (movie / CPU-drawn): not dumped or replaced", w, h, address);
         } else {
             if (texpack::dumping()) texpack::dump(name, l0, frame);
+            texpack::keep_original(name, l0);
             t.pack_name = std::move(name);
             resolve_replacement(t, w, h);
         }

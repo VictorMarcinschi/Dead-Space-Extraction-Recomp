@@ -137,6 +137,8 @@ add_library(rfom_runtime STATIC
   runtime/src/game_patches.cpp
   runtime/src/front_end_menu.cpp
   runtime/src/settings.cpp
+  runtime/src/ui_glyphs.cpp
+  runtime/src/launcher_window.cpp
   runtime/src/sync_trace.cpp
   runtime/src/rsx_program.cpp
   runtime/src/rsx_program_interp.cpp

@@ -59,6 +59,8 @@ bool may_match(const Level0& t);
 bool dumping();  // RFOM_TEX_DUMP
 // Queues <dir>/<name>.png (+ index.txt line) the first time a name is seen; copies the texels.
 void dump(const std::string& name, const Level0& t, u64 flip);
+// Keeps the texels of the prompt texture this module redraws (RFOM_PROMPTS); any other texture: nothing.
+void keep_original(const std::string& name, const Level0& t);
 // In any pack (also the prompt pack not in use).
 bool known(const std::string& name);
 // The file that replaces the texture now (the current input device's prompt pack, else the first

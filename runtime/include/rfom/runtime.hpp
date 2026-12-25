@@ -107,6 +107,11 @@ struct LaunchOptions {
 };
 // The options this process was started with.
 const LaunchOptions& launch_options();
+// For a process that shows the launcher instead of running the game: the options, settings.ini and PARAM.SFO.
+void prepare_launcher(const LaunchOptions& opts);
+// Starts this program again with `args` and the same console / log handles, waits for it and returns its exit code
+// (-1: did not start). It ends with this process.
+int run_self(const std::vector<std::string>& args);
 
 // Adds a line to the function trace (no-op unless tracing).
 void trace_note(const char* fmt, ...);

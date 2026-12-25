@@ -254,7 +254,7 @@ std::string host_exe_dir() {
 #endif
 }
 
-bool spawn_host_process(const std::string& exe, const std::vector<std::string>& args) {
+static bool spawn_host_process(const std::string& exe, const std::vector<std::string>& args, void** process) {
 #ifdef _WIN32
     // Command line with the quoting rules of the MSVC runtime's argv parser.
     auto quote = [](const std::wstring& a) {
@@ -283,11 +283,38 @@ bool spawn_host_process(const std::string& exe, const std::vector<std::string>& 
     std::fflush(stderr);
     if (!CreateProcessW(wide(exe).c_str(), cmd.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) return false;
     CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
+    if (process) *process = pi.hProcess;
+    else CloseHandle(pi.hProcess);
     return true;
 #else
-    (void)exe; (void)args;
+    (void)exe; (void)args; (void)process;
     return false;
+#endif
+}
+bool spawn_host_process(const std::string& exe, const std::vector<std::string>& args) { return spawn_host_process(exe, args, nullptr); }
+
+int run_self(const std::vector<std::string>& args) {
+#ifdef _WIN32
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (job) {  // this process and everything it starts from here end together
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{};
+        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li);
+    }
+    wchar_t self[4096];
+    GetModuleFileNameW(nullptr, self, DWORD(std::size(self)));
+    HANDLE child = nullptr;
+    const auto u = std::filesystem::path(self).u8string();
+    if (!spawn_host_process(std::string(u.begin(), u.end()), args, &child)) return -1;
+    if (job) AssignProcessToJobObject(job, child);
+    WaitForSingleObject(child, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(child, &code);
+    CloseHandle(child);
+    return int(code);
+#else
+    (void)args;
+    return -1;
 #endif
 }
 
@@ -905,6 +932,14 @@ static LONG WINAPI on_host_fault(EXCEPTION_POINTERS* ep) {
 
 static LaunchOptions g_launch_options;
 const LaunchOptions& launch_options() { return g_launch_options; }
+
+void prepare_launcher(const LaunchOptions& opts) {
+    g_launch_options = opts;
+    settings::load(opts.user_root);
+    std::filesystem::path game = opts.game_root;
+    if (game.empty()) game = std::filesystem::path(opts.elf_path).parent_path().parent_path().parent_path();
+    hle::sfo_load(game / "PS3_GAME" / "PARAM.SFO");
+}
 
 int run(const RecompInfo& info, const LaunchOptions& opts) {
     g_launch_options = opts;

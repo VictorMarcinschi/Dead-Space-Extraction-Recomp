@@ -117,7 +117,8 @@ int main(int argc, char** argv) {
     opts.exe_path = argv[0];
     auto forward = [&](int from, int n) { for (int k = from; k < from + n; k++) opts.forward_args.push_back(argv[k]); };
     int start_level = -1, start_checkpoint = 0;
-    std::string settings_preview, settings_preview_bg;
+    std::string settings_preview, settings_preview_bg, launcher_preview;
+    bool launcher = false;
     std::string preview, preview_size = "1280x720";
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -155,6 +156,8 @@ int main(int argc, char** argv) {
         else if (a == "--start-checkpoint" && i + 1 < argc) start_checkpoint = std::atoi(argv[++i]);
         else if (a == "--settings-preview" && i + 1 < argc) settings_preview = argv[++i];  // the F10 overlay as PNGs (settings.hpp)
         else if (a == "--settings-preview-bg" && i + 1 < argc) settings_preview_bg = argv[++i];
+        else if (a == "--launcher") launcher = true;  // the start window first (settings, controls, play)
+        else if (a == "--launcher-preview" && i + 1 < argc) launcher_preview = argv[++i];  // its pages as PNGs
         else { std::fprintf(stderr, "unknown argument: %s\n", argv[i]); return 2; }
     }
     if (!preview.empty()) {
@@ -162,8 +165,22 @@ int main(int argc, char** argv) {
         if (std::sscanf(preview_size.c_str(), "%ux%u", &w, &h) != 2 || w < 320 || h < 180 || w > 7680 || h > 4320) w = 1280, h = 720;
         return rfom::hle::precompile_screen_preview(preview, w, h, 1236, 2575, 135.0, opts.user_root, opts.game_root, opts.elf_path) ? 0 : 1;
     }
+    if (!launcher_preview.empty()) {
+        rfom::prepare_launcher(opts);
+        rfom::settings::render_launcher_preview(launcher_preview);
+        return 0;
+    }
+    if (launcher && (!opts.headless || std::getenv("RFOM_LAUNCHER_HIDDEN"))) {
+        rfom::prepare_launcher(opts);
+        if (!rfom::settings::run_launcher()) return 0;
+        // The game runs in a process of its own: every switch the settings changed is then there from its start.
+        std::vector<std::string> args;
+        for (int i = 1; i < argc; i++)
+            if (std::string(argv[i]) != "--launcher") args.push_back(argv[i]);
+        return rfom::run_self(args);
+    }
     if (!settings_preview.empty()) {
-        rfom::settings::load(opts.user_root);
+        rfom::prepare_launcher(opts);
         rfom::settings::render_preview(settings_preview, settings_preview_bg);
         return 0;
     }

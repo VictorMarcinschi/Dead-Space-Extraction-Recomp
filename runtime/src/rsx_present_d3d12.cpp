@@ -42,7 +42,7 @@ namespace rfom {
 extern std::atomic<int> g_mouse_wheel;  // read by cellPad (cell_pad.cpp): wheel notches become R2 taps
 extern std::atomic<int> g_mouse_raw_x, g_mouse_raw_y;  // raw mouse counts (WM_INPUT), read by cellPad's mouse look
 extern std::atomic<bool> g_mouse_raw;                  // raw input registered for the game window
-extern std::atomic<bool> g_mouse_detached;             // F1: the mouse is the desktop's, not the game's (cell_pad.cpp)
+extern std::atomic<bool> g_mouse_detached;             // F2: the mouse is the desktop's, not the game's (cell_pad.cpp)
 extern std::atomic<u32> g_rt_off;                      // F5 / F6 / F7: RTAO / RTSHADOW / RTREFLECT switched off live (rsx_d3d12.cpp)
 }
 
@@ -181,14 +181,18 @@ LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         if (!(l & (1 << 30))) settings::show_dialog(h);
         return 0;
     }
-    if (msg == WM_KEYDOWN && w == VK_F1 && !(l & (1 << 30))) {  // F1 (not auto-repeat): detach / attach the mouse
+    if (msg == WM_KEYDOWN && w == VK_F1) {  // F1: the control map
+        if (!(l & (1 << 30))) settings::show_controls(h);
+        return 0;
+    }
+    if (msg == WM_KEYDOWN && w == VK_F2 && !(l & (1 << 30))) {  // F2 (not auto-repeat): detach / attach the mouse
         const bool d = !g_mouse_detached.load();
         g_mouse_detached.store(d);
-        log(Log::Info, "pad: mouse %s (F1)", d ? "detached: cursor free, no mouse look / buttons" : "attached: mouse look on");
+        log(Log::Info, "pad: mouse %s (F2)", d ? "detached: cursor free, no mouse look / buttons" : "attached: mouse look on");
         return 0;
     }
     if (msg == WM_SETCURSOR && LOWORD(l) == HTCLIENT) {  // no mouse pointer over the game (owner request)
-        if (g_mouse_detached.load()) return DefWindowProcW(h, msg, w, l);  // F1: the arrow is back
+        if (g_mouse_detached.load()) return DefWindowProcW(h, msg, w, l);  // F2: the arrow is back
         SetCursor(nullptr);
         return TRUE;
     }

@@ -152,6 +152,15 @@ been tested.
 - **The outro movie is untested** (the logo movie plays; see above).
 - **System dialogs are answered automatically by default**; their text goes to the log. `RFOM_MSGDIALOG_UI=1`
   shows them in a window over the picture instead (keyboard, mouse or controller); new and untried in play.
+- **F1 shows the control map** of the device in use (keyboard and mouse, Xbox or PlayStation controller; the
+  arrow keys or LB / RB show the others). A running level is paused meanwhile. F2 frees the mouse pointer.
+- **Button prompts follow the device**: the icons in the game show the keys or buttons of what was used last, after
+  the bindings in `keybindings.txt`. English texts that named a PS3 button in words use the icon too. The settings
+  overlay, INPUT & SOUND, "Button prompts" fixes them to one device or brings the PS3 icons back
+  (`RFOM_PROMPTS=kbm`, `xbox`, `ps` or `0`). Played with keyboard and mouse only so far.
+- **A start window in the style of the game's menus**: `launcher.cmd`, or `DeadSpaceExtraction.exe --launcher`
+  in a release. It starts the game, shows the control map and edits every setting, with an ADVANCED page that also
+  takes any other `RFOM_` switch.
 - **F10, or Back (Select) + Start on a controller (hold Back, then press Start), opens a settings overlay**. Its
   EXIT TO DESKTOP button closes the game. The rows are frame rate in levels, movies, resolution scale, pacing
   and input; several of its picture options are carried over from the engine and not tested with this game yet.

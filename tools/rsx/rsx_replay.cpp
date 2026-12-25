@@ -205,6 +205,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--headless") _putenv_s("RFOM_HEADLESS", "1");
+        else if (a == "--sfo" && i + 1 < argc) rfom::hle::sfo_load(argv[++i]);  // the title's PARAM.SFO (button prompts are per title)
         else if (a == "--loops" && i + 1 < argc) loops = std::atoi(argv[++i]);
         else if (a == "--gpu") gpu_wait = true;  // wait for the GPU after each loop: loop time = CPU + GPU
         else if (a == "--hold" && i + 1 < argc) hold = std::atof(argv[++i]);
