@@ -2601,7 +2601,7 @@ std::vector<ControlRow> control_map(u32 device) {
         add(0, {g("r2")}, "Alternate fire mode");
         add(0, {g("l1"), g("square")}, "Reload (again in the marked zone: instant)");
         add(0, {g("l2")}, "Melee strike");
-        add(0, {g("cross")}, "Kinesis, use, break free from a grab");
+        add(0, {g("cross")}, "Kinesis, use; grabbed: after the shake");
         add(0, {g("triangle")}, "Stasis");
         add(0, {g("circle")}, "Faster reticule, held");
         add(0, {g("rs")}, "Ripper blade out / in");
@@ -2609,7 +2609,7 @@ std::vector<ControlRow> control_map(u32 device) {
         for (const std::string& k : action_keys("weapon_up"))
             if (k.rfind("Wheel", 0) == 0) wheel = "mouse:wheel";
         add(1, {weapon_spec(), wheel}, "Change weapon");
-        add(1, {g("shake")}, "Shake (Glow Worm)");
+        add(1, {g("shake")}, "Shake: Glow Worm, when grabbed");
         add(1, {g("select")}, "RIG status");
         add(2, {g("start")}, "Pause, resume, back");
         add(2, {"mouse:L", g("start_menu")}, "Confirm in menus");
@@ -2636,9 +2636,9 @@ std::vector<ControlRow> control_map(u32 device) {
     add(1, {g("triangle")}, "Stasis", "Y");
     add(1, {g("circle")}, "Faster reticule, held", "B");
     add(1, {g("square")}, "Reload", "X");
-    add(1, {g("cross")}, "Kinesis, use, break free from a grab", "A");
+    add(1, {g("cross")}, "Kinesis, use; grabbed: after the shake", "A");
     add(1, {g("rs")}, "Ripper blade out / in", "RS");
-    add(2, {g("shake")}, motion_pad() ? "Shake (Glow Worm)" : "Click a stick to shake (Glow Worm)");
+    add(2, {g("shake")}, motion_pad() ? "Shake: Glow Worm, when grabbed" : "Click a stick to shake: Glow Worm, grabs");
     add(2, {g("select"), g("start")}, "PC settings, exit to desktop");
     return v;
 }

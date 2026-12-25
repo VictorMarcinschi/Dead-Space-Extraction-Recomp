@@ -51,5 +51,8 @@ template <class T> void release(T*& p) {
 namespace rfom::hle {
 // Presents a B8G8R8A8 texture (the renderer's display surface) in the window; false without one.
 bool present_texture(ID3D12Resource* tex, D3D12_RESOURCE_STATES& state, u32 width, u32 height);
+// RFOM_HDR_SCENE: the renderer keeps screen-sized 8-bit colour surfaces in FP16, so light above white survives to
+// the HDR pass. "1": while HDR output is active; "force": also without a window (replays, headless runs).
+bool hdr_scene_on();
 } // namespace rfom::hle
 #endif

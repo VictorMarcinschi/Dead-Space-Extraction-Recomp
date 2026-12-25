@@ -622,6 +622,8 @@ struct Surface {
     u64 draws_frame = ~0ull;             // depth surfaces: draws using them this frame (RFOM_SSAO / SSR: the scene's,
     u32 draws_in_frame = 0;              // not R2's light buffer, which also has a Z24 depth)
     DXGI_FORMAT dxgi = DXGI_FORMAT_UNKNOWN;  // RTV / DSV format
+    bool wide = false;                   // RFOM_HDR_SCENE: an A8R8G8B8 surface kept in FP16 (dxgi), values above 1 stay
+    DXGI_FORMAT rsx_dxgi() const { return wide ? DXGI_FORMAT_B8G8R8A8_UNORM : dxgi; }  // the format the game means
     u64 gen = 0;                         // depth surfaces: bumped by every clear / draw that may write it
     u32 scale = 1;                       // GPU pixels per logical pixel (RFOM_RES_SCALE, x RFOM_SHADOW_SCALE)
     u32 aa_x = 1;                        // RFOM_AA_NATIVE: memory columns per surface column (a 2x AA surface drawn at
@@ -779,7 +781,8 @@ struct PsVariant {
                           // bit 1: RFOM_SSR scene draw (second output = the cube map's contribution)
                           // bit 2: RFOM_SSR glass, bit 3: RFOM_SSR late opaque, bit 4: RFOM_WATER,
                           // bit 5: RFOM_WEAPON_FLOOR (the first-person weapon's colour pass),
-                          // bit 6: RFOM_SRGB_OUT (SET_SHADER_PACKER on: RGB of the colour outputs encoded to sRGB)
+                          // bit 6: RFOM_SRGB_OUT (SET_SHADER_PACKER on: RGB of the colour outputs encoded to sRGB),
+                          // bit 7: RFOM_HDR_SCENE (the 8-bit target is kept in FP16: alpha clamped, light above white kept)
     u32 rts = 0;          // RFOM_RTSHADOW: 1 = coordinate run, 2 = traced run (bits 4-7: the unit carrying the visibility)
     u32 rtr = 0;          // RFOM_RTREFLECT: 1 = direction run, 2 = traced run (bits 4-7: the reflection unit, 8-11: the unit
                           // carrying the traced colour, its tex_scale = P00, P11, 1 / surface width, 1 / height; 12-15:
@@ -2902,6 +2905,12 @@ Surface* Renderer::Impl::surface(u32 address, u32 w, u32 h, u32 pitch, u32 forma
         srv_format = format == 1 ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
     } else {
         if (!color_format(format, resource, from_memory)) { why = "surface colour format " + std::to_string(format); return nullptr; }
+        // RFOM_HDR_SCENE: the scene, its resolve and the display buffers (not the 1024x1024 projector maps or the glow
+        // target) keep light above white
+        if (resource == DXGI_FORMAT_B8G8R8A8_UNORM && from_memory && w >= 1280 && h >= 720 && w > h && hle::hdr_scene_on()) {
+            resource = DXGI_FORMAT_R16G16B16A16_FLOAT;
+            s.wide = true;
+        }
         view = srv_format = resource;
     }
     s.dxgi = view;
@@ -2998,7 +3007,7 @@ Surface* Renderer::Impl::surface(u32 address, u32 w, u32 h, u32 pitch, u32 forma
         }
     if (depth) list->ClearDepthStencilView(s.view, D3D12_CLEAR_FLAG_DEPTH | (format == 2 ? D3D12_CLEAR_FLAG_STENCIL : D3D12_CLEAR_FLAGS(0)), 1.0f, 0, 0, nullptr);
     else if (alias) {
-        init_surface_from_memory(s);  // (outside the overlap)
+        if (!s.wide) init_surface_from_memory(s);  // (outside the overlap)
         const D3D12_RESOURCE_DESC od = alias->t.res->GetDesc();
         D3D12_BOX box{0, 0, 0, UINT(std::min<u64>(od.Width, u64(w) * scale)), std::min<UINT>(od.Height, h * scale), 1};
         barrier(const_cast<Tracked&>(alias->t), D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -3006,7 +3015,7 @@ Surface* Renderer::Impl::surface(u32 address, u32 w, u32 h, u32 pitch, u32 forma
         D3D12_TEXTURE_COPY_LOCATION dst{s.t.res, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX}, src{alias->t.res, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
         list->CopyTextureRegion(&dst, 0, 0, 0, &src, &box);
         if (debug) log(Log::Info, "renderer: colour surface %ux%u at %08X starts as the %ux%u surface there (same pitch)", w, h, address, alias->width, alias->height);
-    } else if (from_memory) init_surface_from_memory(s);
+    } else if (from_memory && !s.wide) init_surface_from_memory(s);
     else {
         barrier(msaa ? s.ms : s.t, D3D12_RESOURCE_STATE_RENDER_TARGET);
         // RFOM_SURFACE_FILL=1 (debugging): new colour surfaces start magenta instead of black, so a
@@ -4113,6 +4122,11 @@ void rsx_glass_ssr(float4 pos, out float3 hit, out float w, out float F)
             for (u32 k = 0; k < v.outputs; k++)
                 src += fmt_text("    {  // RFOM_SRGB_OUT\n        float3 l = saturate(o.c%u.rgb);\n"
                                 "        o.c%u.rgb = l <= 0.0031308 ? l * 12.92 : 1.055 * pow(l, 1.0 / 2.4) - 0.055;\n    }\n", k, k);
+        // RFOM_HDR_SCENE (bit 7, see draw()): an 8-bit surface kept in FP16. The clamp to 0..1 the RSX does before the
+        // blend stays for alpha and for negative values; light above white passes (NaN becomes 0).
+        if (v.glass & 128)
+            for (u32 k = 0; k < v.outputs; k++)
+                src += fmt_text("    o.c%u = float4(min(max(o.c%u.rgb, 0.0), 8.0), saturate(o.c%u.a));  // RFOM_HDR_SCENE\n", k, k, k);
         // RFOM_HIGHLIGHT_FP="81e838176e1c82ad,..." (debugging): these fragment programs draw opaque
         // magenta. Hashes as rfom-rsx-replay --programs names them (fp_<FNV-1a 64 of the program bytes>).
         static const std::vector<u64> highlight = [] {
@@ -4900,7 +4914,7 @@ bool Renderer::Impl::bind_texture(Core& c, u32 unit, const Targets& tg, bool sha
     } else if (auto it = color_at.find(address); it != color_at.end()) {
         TexFormat tf;
         bool known = tex_format(base_format, tf);
-        DXGI_FORMAT sf = it->second->dxgi;
+        DXGI_FORMAT sf = it->second->rsx_dxgi();
         bool rgb8 = sf == DXGI_FORMAT_B8G8R8A8_UNORM && (base_format == 0x85 || base_format == 0x84 || base_format == 0x82 || base_format == 0x83);
         if (known && (rgb8 || tf.dxgi == sf)) {
             surf = it->second;
@@ -4922,7 +4936,7 @@ bool Renderer::Impl::bind_texture(Core& c, u32 unit, const Targets& tg, bool sha
             if (surf->width * surf->aa_x != w && w && h)
                 for (const auto& [k, sp] : color_views_at(address)) {
                     Surface& s = *sp;
-                    if (&s != surf && s.address == address && s.width * s.aa_x == w && s.height == h && s.dxgi == sf && s.last_target + 2 >= frame &&
+                    if (&s != surf && s.address == address && s.width * s.aa_x == w && s.height == h && s.rsx_dxgi() == sf && s.last_target + 2 >= frame &&
                         !(surf->width * surf->aa_x >= w && surf->height >= h && surf->pitch == s.pitch && surf->bound_seq > s.bound_seq)) { surf = &s; break; }
                 }
         } else if (known && (base_format == 0x95 || (base_format == 0x9F && y16f_on())) && sf == DXGI_FORMAT_B8G8R8A8_UNORM) {
@@ -4951,7 +4965,7 @@ bool Renderer::Impl::bind_texture(Core& c, u32 unit, const Targets& tg, bool sha
             Surface* best = nullptr;
             for (const auto& [k, sp] : color_views_at(address)) {
                 Surface& s = *sp;
-                if (s.address == address && (s.dxgi == tf.dxgi || (rgb8_tex && s.dxgi == DXGI_FORMAT_B8G8R8A8_UNORM)) && s.width >= w && s.height >= h &&
+                if (s.address == address && (s.rsx_dxgi() == tf.dxgi || (rgb8_tex && s.rsx_dxgi() == DXGI_FORMAT_B8G8R8A8_UNORM)) && s.width >= w && s.height >= h &&
                     (!best || s.last_target > best->last_target))
                     best = &s;
             }
@@ -5780,7 +5794,7 @@ void Renderer::Impl::memory_copied(Core& c, u32 src, u32 dst, u32 len, u32 lines
 // The game's AA resolve: one plain colour target (no AA) that samples an AA colour surface of
 // the same logical size (2x: twice as wide, 4x: twice as wide and tall).
 bool Renderer::Impl::is_aa_resolve(Core& c, const Targets& tg, u32 units) {
-    if (tg.sx != 1 || tg.sy != 1 || tg.aa_x != 1 || tg.count != 1 || !tg.color[0] || tg.color[0]->dxgi != DXGI_FORMAT_B8G8R8A8_UNORM) return false;
+    if (tg.sx != 1 || tg.sy != 1 || tg.aa_x != 1 || tg.count != 1 || !tg.color[0] || tg.color[0]->rsx_dxgi() != DXGI_FORMAT_B8G8R8A8_UNORM) return false;
     const u32* r = c.st.regs;
     for (u32 u = 0; u < 16; u++) {
         if (!(units >> u & 1)) continue;
@@ -5878,7 +5892,7 @@ float4 main(float4 pos : SV_Position) : SV_Target
     float3 amp = sqrt(saturate(min(lo, 1.0 - hi) / max(hi, 1.0 / 256.0)));
     float3 wt = -amp / lerp(8.0, 5.0, param.x);
     float3 r = (c + wt * (n + s + w + e)) / (1.0 + 4.0 * wt);
-    return float4(saturate(r), c4.a);
+    return float4(any(c > 1.0) ? c : saturate(r), c4.a);  // (above white, RFOM_HDR_SCENE: left alone)
 }
 )";
         sharpen_pso = post_pipeline(kPs, "sharpening (RFOM_SHARPEN)");
@@ -5890,10 +5904,10 @@ float4 main(float4 pos : SV_Position) : SV_Target
     post_pass(s, sharpen_pso, sharpen);
 }
 
-// A full-screen pixel shader over a plain B8G8R8A8 target (t1 = a copy of the target, b2 = size
-// + param).
+// A full-screen pixel shader over a plain B8G8R8A8 target (FP16 under RFOM_HDR_SCENE; t1 = a copy of the
+// target, b2 = size + param).
 ID3D12PipelineState* Renderer::Impl::post_pipeline(const char* ps_src, const char* what) {
-    return fs_pipeline(ps_src, what, DXGI_FORMAT_B8G8R8A8_UNORM, false);
+    return fs_pipeline(ps_src, what, hle::hdr_scene_on() ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM, false);
 }
 
 // A full-screen triangle with this pixel shader (t1.. = table 4, b2 = constants) into one target of
@@ -7181,6 +7195,7 @@ void Renderer::Impl::draw(Core& c, const DrawCall& d) {
     // material and post passes). Not for 32-bit exports or float surfaces, which bypass it. Surfaces
     // written so are decoded again where a texture bind marks gamma channels (bind_texture's remap).
     if (srgb_out_on() && R(0x1FEC) && !pv.fp32_out && tg.color[0] && !surface_is_float(tg.color[0]->dxgi)) pv.glass |= 64;
+    if (tg.color[0] && tg.color[0]->wide) pv.glass |= 128;  // RFOM_HDR_SCENE
     std::string ps_why;  // both programs are looked up (and queued) before skipping
     const std::vector<u8>* ps = pixel_shader(fp, pv, ps_key, units, ps_why);
     if (!vs) return skip(why);
@@ -9419,11 +9434,17 @@ bool Renderer::flip(Core& c, u32 buffer, std::vector<u32>* readback, u32* width,
                         if ((v & 0x7C00) == 0x7C00) special++;
                         const float f = half(v);
                         lo[k] = std::min(lo[k], f), hi[k] = std::max(hi[k], f);
-                        px |= u32(std::clamp(f, 0.0f, 1.0f) * 255.0f + 0.5f) << (8 * k);
-                    }                    (*readback)[size_t(y) * w + x] = px;
+                        px |= u32(std::clamp(f, 0.0f, 1.0f) * 255.0f + 0.5f) << (8 * (s.wide && k < 3 ? 2 - k : k));  // (wide: BGRA, as the 8-bit one)
+                    }
+                    (*readback)[size_t(y) * w + x] = px;
                 }
             log(Log::Info, "renderer: FP16 surface %ux%u, r %g..%g g %g..%g b %g..%g a %g..%g, %u Inf/NaN channels", w, h, lo[0], hi[0], lo[1], hi[1],
                 lo[2], hi[2], lo[3], hi[3], special);
+            if (const char* raw = std::getenv("RFOM_PNG_RAW"))  // (debugging: the half floats, w x h x 4)
+                if (FILE* f = std::fopen(raw, "wb")) {
+                    for (u32 y = 0; y < h; y++) std::fwrite(p + fp.Footprint.RowPitch * y, 8, w, f);
+                    std::fclose(f);
+                }
         } else if (d.Format == DXGI_FORMAT_R32_FLOAT || d.Format == DXGI_FORMAT_R32_TYPELESS) {
             // F_X32 (luminance chains): grey, stretched to the value range; the range and the first value are logged
             float lo = 3.4e38f, hi = -3.4e38f;

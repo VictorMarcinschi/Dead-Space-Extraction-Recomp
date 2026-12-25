@@ -67,6 +67,8 @@ const Setting kSettings[] = {
     {"FULLSCREEN", "Start in fullscreen", Kind::Bool, "", "0", 0, "Borderless fullscreen at start. F11 or Alt+Enter switches while playing."},
     {"VSYNC", "V-sync", Kind::Bool, "", "0", 0, "Waits for the display's refresh before showing a frame."},
     {"HDR", "HDR output", Kind::Bool, "", "0", 0, "Expands highlights to an HDR display's peak brightness. Needs HDR switched on in Windows."},
+    {"HDR_SCENE", "HDR light from the game", Kind::Bool, "", "0", 0,
+     "With HDR output: keeps the light the game computes above white, so lit surfaces keep detail and lamps stand out."},
     // PICTURE
     {"SAIL_PLAY", "Movies", Kind::Choice, ":play|0:skip", "", 1, "The logo movie at start and the outro. Skip goes straight to the title screen."},
     {"POSTAA", "Edge smoothing", Kind::Bool, "", "0", 1, "A post-process anti-aliasing pass after the game's own. Not tested with this game yet."},
@@ -97,6 +99,7 @@ const Setting kSettings[] = {
     // ADVANCED: switches for trouble and for tests
     {"NO_KBM", "Ignore keyboard and mouse", Kind::Bool, "", "0", 4, "The game reads the controller only and leaves the mouse to Windows."},
     {"DSE_MOUSE_POINTER", "Mouse moves the pointer", Kind::Choice, ":on|0:off", "", 4, "Off: the pointer and the reticule follow the controller's stick only."},
+    {"DSE_QUIT", "Quit button in the main menu", Kind::Choice, ":on|0:off", "", 4, "Adds QUIT TO DESKTOP next to BACK in the game's main menu."},
     {"MSGDIALOG_UI", "System messages in a window", Kind::Bool, "", "0", 4,
      "Shows the console's messages (saving, overwriting) and waits for your answer. Off: they are answered with yes."},
     {"DSE_FPS_FALLBACK", "Fall back to a steady 30", Kind::Choice, ":on|0:off", "", 4, "When a level cannot hold 60 frames per second it runs at an even 30 for a while."},

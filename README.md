@@ -162,7 +162,8 @@ been tested.
   in a release. It starts the game, shows the control map and edits every setting, with an ADVANCED page that also
   takes any other `RFOM_` switch.
 - **F10, or Back (Select) + Start on a controller (hold Back, then press Start), opens a settings overlay**. Its
-  EXIT TO DESKTOP button closes the game. The rows are frame rate in levels, movies, resolution scale, pacing
+  EXIT TO DESKTOP button closes the game, as does QUIT TO DESKTOP in the game's main menu (`RFOM_DSE_QUIT=0` hides
+  it). The rows are frame rate in levels, movies, resolution scale, pacing
   and input; several of its picture options are carried over from the engine and not tested with this game yet.
 - Only NPEB00347 version 01.00 is supported: the recompiled code and the game patch addresses are made for that
   executable.

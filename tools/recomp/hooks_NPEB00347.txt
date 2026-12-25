@@ -13,3 +13,12 @@ hook 0x002B8C98
 # normalised position into display pixels. The hook can set the position (pad script "point=x/y") or log it
 # (RFOM_DSE_POINTER_LOG=1); without either it changes nothing.
 hook 0x004C7FB4
+
+# Level start (game_patches.cpp dse_level_start_hook): the entry of sub_000D4810(game, level id). With
+# RFOM_DSE_START=M00b Chapter 1 starts in its second part, for testing; without it nothing changes.
+hook 0x000D4810
+
+# Main menu, QUIT TO DESKTOP (game_patches.cpp dse_menu_click_hook, RFOM_DSE_QUIT=0 off): the entry of
+# sub_000E83F8(page object, click), the front end's handler of a clicked button. The added button's id is ours;
+# every other click passes unchanged.
+hook 0x000E83F8

@@ -429,7 +429,62 @@ the prompts inside a level, switching with a real controller.
 
 **Played in a window (dse_visible11, 12; mouse and keyboard):** launcher, menus and Chapter 1 at 60 fps. One prompt was missed:
 when an enemy grabs the player the game shows a large cross, which is not in the icon texture but a 64x64 texture
-of its own. It looks like the letter X, and X is the shake key, while the game wants cross (E). It is now drawn for the
-device too (`kPromptAction`); checked by replaying a capture of that moment for all three devices. The packs hold two more large
+of its own. A grab has two steps: the text asks for a shake (key X, held under a second is enough), then the large cross
+asks for cross (key E). The cross looks like the letter X, so a keyboard player went on shaking. It is now drawn for the
+device too (`kPromptAction`); checked by replaying a capture of that moment for all three devices, and in the running
+game (below). The packs hold two more large
 icons, L2 and the motion controller's button, next to it; they appear to be the same prompt for the
 controllers this version does not use, and stay as they are. `rfom-rsx-replay --sfo <PARAM.SFO>` tells the replay which title it draws; with the default (`auto`) add `--loops 6`, as the device is picked at a flip and a single frame is drawn before the first one.
+
+**Starting Chapter 1 in its second part** (`RFOM_DSE_START=M00b`, off by default, for testing). `sub_000D4810(game, level
+id)` starts every level; the menu's CONTINUE passes the id from the chapter table at 0x00643E04 (28 bytes per entry, id
+at +12: M00 = 0x01000384), and the game goes on to M00b (0x0100044A) through the same function. The hook at its entry
+changes the id once per process; `sub_000DEA64` turns ids into file names. The game saves only when an option changes and
+when a chapter is completed, so leaving in the middle of one starts it again. Headless with a copy of a profile: M00b
+loads and plays; the plasma cutter waits at (480, 385) for cross, then ACCEPT at (768, 650); the grab comes 34 s later.
+Without a press the player dies and the part restarts; key X, then E at the large icon, throws the enemy off.
+Without the switch M00 loads as before. Finishing the chapter this way counts as finishing it: use a copy of the profile.
+
+## Light above white with HDR output (2026-12-26)
+Report: with HDR on, lit surfaces glow in a strange way, "not bright enough, but blown out still" (capture near the
+end of Chapter 2, a ship over the walkway). Cause: the game doubles its vertex light (vertex constant 467.y = 2, so
+128 is full light) and the ship's baked colours go up to 207, about 1.6 times white. The 8-bit scene surface cuts that to a
+flat 255, and the HDR pass then guessed a brightness from it: near white its curve is so steep that the film grain of
+the last pass turned into jumps between about 200 and 700 nits, on the ship as much as on real lamps.
+
+`RFOM_HDR_SCENE=1` (opt-in, settings row "HDR light from the game"; does nothing unless HDR output is active) keeps
+colour surfaces of 1280x720 and larger in FP16: shader outputs are clamped below 0 and in alpha only, and the HDR
+pass shows values up to white as SDR does, at the paper white, and rolls off what is above towards the display's
+peak. `force` also applies without HDR output (replays, headless runs). Measured: off = pixel-identical (2 captures); the
+previous-frame blend of Chapter 1's grab settles at 2.8 times white (60 replays); about 0.6 ms more per frame at
+4K; 90 s of the level headless at 60 flips/s. Seen on an HDR display for 6.5 minutes (dse_visible15): no complaint. The
+screen-space and ray-traced effects look for an 8-bit scene surface and stay off with it.
+
+The same capture pair shows a lamp's glow missing in its second frame: a full-screen quad's vertices were already
+overwritten by the frame after next. The game keeps two vertex buffers, one per frame in turn, and recording a
+capture stops the RSX side for 0.4 s. `RFOM_FLIP_AHEAD_LOG=1` counts further frames queued at each flip: 3 of about
+9,000 flips, all in the run that also took 4K screenshots. Not a fault in normal play; do not trust the second frame of a pair.
+
+## Quit to desktop in the main menu (2026-12-26)
+The main menu has QUIT TO DESKTOP next to BACK (`RFOM_DSE_QUIT=0` or the settings row "Quit button in the main menu": off). The menus are
+page data in `DATA_DSE/FILELIST.000` (page table at 0x1F418C: 16-byte rows with the page's hash and its offset from
+0x1F4040). The main menu is one of the pages 0x04000A1D (the one seen in the test runs), 0x04000A1E or 0x04000A3A.
+
+- **Buttons at the bottom**: one record of 37 words per page (word 3 = 0x160000A3). Word 5 holds which buttons are shown (0x3 one,
+  0x3003 two), words 7-10 the button ids, words 18-21 the page items they are drawn with, word 24 a further item.
+- **Labels**: the table at 0x82C maps a button id to its text hash (rows of 9 words); 0x46300009 is used by no page.
+- **Click**: `sub_000E83F8(page object, click)`, button id at click + 0x1C, page hash at object + 0x124.
+
+The change is data served through the file overlay plus a hook at that entry; the page needed a panel for the second
+button, for which the off-screen item 0x15000581 (record word 24) is reused: hovering looks as before without it. With a
+visible window the runtime asks "Quit to desktop?"; without one it ends at once. Headless: both buttons light up, the
+click ends the process with code 0, BACK, Story Mode, Options and Select Profile's CONTINUE work, also with
+`RFOM_PROMPTS=0`. In a window (dse_visible16) the question came up and yes ended the game. Not seen yet: the other two pages, the other five languages' labels.
+
+## SPU scheduler: a crash after a taskset ended (2026-12-26)
+A visible run stopped in Chapter 3 after 6.5 minutes and about 38,000 joins: `guest read of unmapped address 00000010` in
+`taskset_dispatch`. `cellSpursJoinTaskset` freed the taskset's host object as soon as the last task had exited, while the SPU worker
+that ran that task was still leaving the dispatcher. Workers are now counted per workload from the moment they select it, and the
+join waits for the count to reach 0 (2 s limit, then the object is kept and a warning logged). `RFOM_SPURS_EXIT_DELAY_US=<n>` holds
+a worker there for testing: with 1000 the old code stopped at join 20 during start, the new code ran 75 s and more than 6,000 joins at 60
+flips/s. No long session in a window since.

@@ -187,9 +187,9 @@ int dse_level_state() {
 // front end's START and the shake key there. Without that controller the game shows them only on the two How To Play
 // pages about it, which say here that it is not used. Each place is checked by a hash of the
 // text it expects (length and FNV-1a), and the whole overlay is dropped if one differs (another release).
-void dse_prompt_texts(const std::filesystem::path& game) {
+static void dse_prompt_texts(std::ifstream& in, FileOverlay& ov) {
     const char* e = std::getenv("RFOM_PROMPTS");
-    if ((e && (!std::strcmp(e, "0") || !std::strcmp(e, "off"))) || sfo_string("TITLE_ID") != "NPEB00347") return;
+    if (e && (!std::strcmp(e, "0") || !std::strcmp(e, "off"))) return;
     struct Text { u32 at; u16 length; u32 hash; char pad; const char* text; };  // pad 0: a whole string; ' ': a line of a page
     static constexpr const char *kTitle = "Press (M_START)", *kTips = "Press (D_START) for options and play tips.", *kShake = "Hold (M_CROSS) to shake!",
                                 *kCharge = "Hold (M_CROSS) to charge the Glow Worm.", *kAgain = "Hold (M_CROSS) now and then to recharge the Glow Worm.",
@@ -208,12 +208,7 @@ void dse_prompt_texts(const std::filesystem::path& game) {
         {0x2BD1750, 123, 0xD30DA04C, ' ', kDark}, {0x2C7E750, 123, 0xD30DA04C, ' ', kDark}, {0x2D289A2, 123, 0xD30DA04C, ' ', kDark},
         {0x2BD6F34, 44, 0x6FF903D5, 0, kRig}, {0x2BD7C64, 44, 0x6FF903D5, 0, kRig}, {0x2C83F34, 44, 0x6FF903D5, 0, kRig}, {0x2C84C64, 44, 0x6FF903D5, 0, kRig},
         {0x2BD1688, 95, 0xADE54E41, ' ', kRigPage}, {0x2C7E688, 95, 0xADE54E41, ' ', kRigPage}};
-    const auto file = game / "PS3_GAME" / "USRDIR" / "DATA_DSE" / "FILELIST.000";
-    std::error_code ec;
-    auto ov = std::make_shared<FileOverlay>();
-    ov->host_size = u64(std::filesystem::file_size(file, ec));
-    std::ifstream in(file, std::ios::binary);
-    if (ec || !in) return;
+    std::vector<std::pair<u64, std::vector<u8>>> patches;
     for (const Text& t : texts) {
         std::vector<u8> b(size_t(t.length) * 2);
         in.seekg(std::streamoff(t.at));
@@ -226,10 +221,119 @@ void dse_prompt_texts(const std::filesystem::path& game) {
             return;
         }
         for (size_t i = 0; i < t.length; i++) b[i * 2] = 0, b[i * 2 + 1] = u8(i < n ? t.text[i] : t.pad);
-        ov->patches.emplace_back(t.at, std::move(b));
+        patches.emplace_back(t.at, std::move(b));
     }
-    log(Log::Info, "prompts: %zu texts name the button by its icon", ov->patches.size());
-    fs_add_overlay("DATA_DSE/FILELIST.000", ov);
+    log(Log::Info, "prompts: %zu texts name the button by its icon", patches.size());
+    for (auto& p : patches) ov.patches.push_back(std::move(p));
+}
+
+// QUIT TO DESKTOP in the main menu (2026-12-26, RFOM_DSE_QUIT=0 off): a second button next to BACK. The menu pages are
+// data in DATA_DSE/FILELIST.000 and a page's row of buttons has room for four, of which the main menu uses one, so the
+// button is data (served through the file overlay, nothing is written): the record at `record` gets button id 0x46300009
+// (which no page uses; its label's text becomes the one below) with item 0x150000AC, the page's one graphic
+// that sits below the screen (item 0x15000581, no code names it) becomes the button's panel, and BACK moves to where the
+// two-button pages have it. Three pages: 0x04000A1D, 0x04000A1E and 0x04000A3A (chosen by the game). Every word is
+// checked before anything is changed. The click arrives in dse_menu_click_hook.
+constexpr u32 kDseQuitButton = 0x46300009;
+static bool g_dse_quit_button = false;
+static void dse_quit_button(std::ifstream& in, FileOverlay& ov) {
+    const char* e = std::getenv("RFOM_DSE_QUIT");
+    if (e && !std::strcmp(e, "0")) return;
+    // the hook's place, sub_000E83F8(page object, click)
+    const u8* base = mem::base();
+    static constexpr u32 code[] = {0xF821FF51u, 0x7C0802A6u, 0xFB410080u, 0xF80100C0u};
+    for (u32 i = 0; i < 4; i++)
+        if (!mem::is_committed(0x000E83F8 + i * 4) || read_be32(base + 0x000E83F8 + i * 4) != code[i]) return;
+    std::vector<std::pair<u64, std::vector<u8>>> patches;
+    bool ok = true;
+    auto read = [&](u32 at, size_t n) {
+        std::vector<u8> b(n);
+        in.seekg(std::streamoff(at));
+        in.read(reinterpret_cast<char*>(b.data()), std::streamsize(n));
+        ok = ok && bool(in);
+        return b;
+    };
+    auto word = [&](u32 at, u32 was, u32 now) {
+        const auto b = read(at, 4);
+        ok = ok && read_be32(b.data()) == was;
+        patches.emplace_back(at, std::vector<u8>{u8(now >> 24), u8(now >> 16), u8(now >> 8), u8(now)});
+    };
+    struct Page { u32 record, panel, back, label, place; };  // button record, spare graphic's command, and the key values
+    static constexpr Page pages[] = {{0x222DF8, 0x222E8C, 0x223804, 0x223828, 0x223864},
+                                     {0x2240A8, 0x22413C, 0x224BE4, 0x224C08, 0x224C44},
+                                     {0x221B78, 0x221C0C, 0x222584, 0x2225A8, 0x2225E4}};
+    for (const Page& p : pages) {
+        word(p.record + 0x14, 0x00000003, 0x00003003);       // shown buttons
+        word(p.record + 0x28, 0xFFFFFFFF, kDseQuitButton);   // the second one's id
+        word(p.record + 0x54, 0xFFFFFFFF, 0x150000AC);       // and its item
+        word(p.record + 0x60, 0x15000581, 0xFFFFFFFF);       // (the reused graphic's old item)
+        word(p.panel + 0x0C, 0x15000581, 0x150000AC);
+        word(p.panel + 0x14, 0x82000039, 0x8200000B);        // drawn with BACK's graphic
+        word(p.back, 0x00000000, 0xC1200000);                // BACK: x 0 -> -10
+        word(p.label, 0x41000000, 0xC0000000);               // the row of labels: x 8 -> -2
+        word(p.place, 0x00000000, 0x41000000);               // the panel: x 0 -> 8, y -35 -> -23.2, in front, full size
+        word(p.place + 4, 0xC20C0000, 0xC1B9999A);
+        word(p.place + 8, 0x00000000, 0xBDCCCCCD);
+        word(p.place + 16, 0x3F4CCCCC, 0x3F800000);
+        word(p.place + 20, 0x3F3FFFFF, 0x3F800000);
+    }
+    // the label in the six language tables (length and FNV-1a of the text expected there)
+    struct Text { u32 at; u16 length; u32 hash; const char16_t* text; };
+    static constexpr Text texts[] = {
+        {0x2BC35B4, 17, 0x46D7A015, u"QUIT TO DESKTOP"}, {0x2C705B4, 17, 0x46D7A015, u"QUIT TO DESKTOP"},
+        {0x2D1D578, 16, 0xB3F171D3, u"\u7D42\u4E86"},  // Japanese: "end"
+        {0x2D7EDD0, 18, 0x7CE52567, u"QUITTER LE JEU"}, {0x2E2F5D4, 15, 0xD6B0FD0A, u"SPIEL BEENDEN"},
+        {0x2EEF5C4, 17, 0x42D799C9, u"ESCI DAL GIOCO"},
+    };
+    for (const Text& t : texts) {
+        auto b = read(t.at, size_t(t.length) * 2);
+        u32 h = 0x811C9DC5u;
+        for (u8 c : b) h = (h ^ c) * 0x01000193u;
+        const size_t n = std::char_traits<char16_t>::length(t.text);
+        ok = ok && h == t.hash && n <= t.length;
+        for (size_t i = 0; i < t.length; i++) {
+            const char16_t c = i < n ? t.text[i] : u'\0';
+            b[i * 2] = u8(c >> 8), b[i * 2 + 1] = u8(c);
+        }
+        patches.emplace_back(t.at, std::move(b));
+    }
+    if (!ok) {
+        log(Log::Info, "main menu: the pages are not the expected ones; no quit button");
+        return;
+    }
+    for (auto& p : patches) ov.patches.push_back(std::move(p));
+    g_dse_quit_button = true;
+    log(Log::Info, "main menu: QUIT TO DESKTOP button on (RFOM_DSE_QUIT=0: off)");
+}
+
+// The entry of sub_000E83F8(page object, click): the front end's handler of a clicked button (id at click + 0x1C, page
+// at object + 0x124). The game does nothing with the id above; the question goes to the window thread, which ends the
+// process on yes. A run without a visible window has nobody to ask and ends at once.
+constexpr u32 kDseMenuClickHook = 0x000E83F8;
+void dse_menu_click_hook(PPUContext& ctx, u8* base) {
+    if (!g_dse_quit_button) return;
+    const u32 click = u32(ctx.r[4]);
+    if (!mem::is_committed(click + 0x1F) || ld32(base, click + 0x1C) != kDseQuitButton) return;
+    log(Log::Info, "main menu: QUIT TO DESKTOP clicked (page %08X)", ld32(base, u32(ctx.r[3]) + 0x124));
+    if (present_post_quit_question()) return;
+    std::fflush(stdout);
+    std::fflush(stderr);
+    std::_Exit(0);
+}
+
+// The game's data file served with our changes (one overlay per file, so all of them go into the same one).
+void dse_file_overlay(const std::filesystem::path& game) {
+    if (sfo_string("TITLE_ID") != "NPEB00347") return;
+    const auto file = game / "PS3_GAME" / "USRDIR" / "DATA_DSE" / "FILELIST.000";
+    std::error_code ec;
+    auto ov = std::make_shared<FileOverlay>();
+    ov->host_size = u64(std::filesystem::file_size(file, ec));
+    std::ifstream in(file, std::ios::binary);
+    if (ec || !in) return;
+    dse_prompt_texts(in, *ov);
+    in.clear();
+    dse_quit_button(in, *ov);
+    if (!ov->patches.empty()) fs_add_overlay("DATA_DSE/FILELIST.000", ov);
 }
 
 // game.self's movie player is polling a movie (R3 only; no other title has the hook).
@@ -238,7 +342,30 @@ bool game_movie_playing() { return false; }
 // R3's RFOM_GOD / RFOM_INFINITE_AMMO / status file, called at every flip (cell_gcm_sys.cpp). Nothing here.
 void r3_test_tools() {}
 
+// RFOM_DSE_START=M00b (testing, off by default): Chapter 1 starts in its second part. sub_000D4810(game, level id)
+// starts a level; the chapter list asks for M00 (0x01000384) and the game itself goes on to M00b (0x0100044A)
+// through the same function when the first part ends. The hook at its entry changes the id, once per process.
+constexpr u32 kDseLevelStartHook = 0x000D4810;
+void dse_level_start_hook(PPUContext& ctx, u8* base) {
+    static bool armed = [base] {
+        const char* e = std::getenv("RFOM_DSE_START");
+        if (!e || !*e || !std::strcmp(e, "0")) return false;
+        const bool bytes = read_be32(base + 0x000D4810) == 0xF821FF41u && read_be32(base + 0x000D4814) == 0x7C0802A6u &&
+                           read_be32(base + 0x000D481C) == 0x8302A840u && read_be32(base + 0x000D4820) == 0x2F840000u;
+        const bool known = !std::strcmp(e, "M00b");
+        log(Log::Info, "game patch: Chapter 1 starts in its second part (RFOM_DSE_START) %s",
+            !bytes ? "off (code bytes differ)" : known ? "on" : "off (only M00b is known)");
+        return bytes && known;
+    }();
+    if (!armed || u32(ctx.r[4]) != 0x01000384u) return;
+    armed = false;
+    ctx.r[4] = 0x0100044Au;
+    log(Log::Info, "game patch: level M00 requested, M00b started instead (RFOM_DSE_START)");
+}
+
 void register_game_patches() {
+    register_guest_hook(kDseLevelStartHook, dse_level_start_hook);
+    register_guest_hook(kDseMenuClickHook, dse_menu_click_hook);
     register_guest_hook(kDseEdatCompareHook, dse_edat_compare_hook);
     register_guest_hook(kDsePointerHook, dse_pointer_hook);
 }

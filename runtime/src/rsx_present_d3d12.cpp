@@ -147,7 +147,21 @@ void toggle_fullscreen(HWND h) {
 constexpr UINT kMsgSystemDialog = WM_APP + 21;  // present_post_system_dialog(): a cellMsgDialog waits to be shown
 constexpr UINT kMsgSettings = WM_APP + 22;      // present_post_settings(): Back + Start on the controller
 
+constexpr UINT kMsgQuit = WM_APP + 23;          // present_post_quit_question(): the main menu's QUIT TO DESKTOP
+
 LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM w, LPARAM l) {
+    if (msg == kMsgQuit) {
+        static bool asking = false;  // (a second click arrives through the dialog's message loop)
+        if (asking) return 0;
+        asking = true;
+        const int r = settings::show_message(h, "Quit to desktop?", 1, nullptr);
+        asking = false;
+        log(Log::Info, "main menu: quit to desktop %s", r == 1 ? "confirmed: exiting" : "not confirmed");
+        if (r != 1) return 0;
+        std::fflush(stdout);
+        std::fflush(stderr);
+        std::_Exit(0);
+    }
     if (msg == kMsgSettings) {
         settings::show_dialog(h);
         return 0;
@@ -333,10 +347,18 @@ bool fail(const char* what, HRESULT hr) {
 const char* kHdrVs = "float4 main(uint id : SV_VertexID) : SV_Position\n"
                      "{ return float4(id == 1u ? 3.0 : -1.0, id == 2u ? -3.0 : 1.0, 0.0, 1.0); }\n";
 const char* kHdrPs = R"(Texture2D<float4> src : register(t0);
-cbuffer Hdr : register(b0) { float paper; float peak_ratio; float knee; float pad; };
+cbuffer Hdr : register(b0) { float paper; float peak_ratio; float knee; float scene; };
 float3 to_linear(float3 c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
 float4 main(float4 pos : SV_Position) : SV_Target
 {
+    if (scene > 0.0) {
+        // RFOM_HDR_SCENE: the frame holds the game's own values above white. Up to white: as in SDR, at the paper
+        // white. Above: the light the game computed, rolled off towards the peak (slope 1 at white, hue kept).
+        float3 c = to_linear(clamp(src.Load(int3(pos.xy, 0)).rgb, 0.0, 16.0));
+        float m = max(c.r, max(c.g, c.b)), room = peak_ratio - 1.0;
+        float to = m <= 1.0 || room <= 0.0 ? min(m, 1.0) : 1.0 + room * (1.0 - exp(-(m - 1.0) / room));
+        return float4(c * (m > 1e-6 ? to / m : 1.0) * paper, 1.0);
+    }
     float3 lin = to_linear(saturate(src.Load(int3(pos.xy, 0)).rgb));
     float l = dot(lin, float3(0.2126, 0.7152, 0.0722));
     float t = saturate((l - knee) / (1.0 - knee));
@@ -465,7 +487,8 @@ void hdr_draw(ID3D12Resource* src, u32 bi, u32 s) {
     D3D12_CPU_DESCRIPTOR_HANDLE srv = p.hdr_srv->GetCPUDescriptorHandleForHeapStart();
     srv.ptr += size_t(s) * p.srv_inc;
     D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
-    sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    const bool scene = src->GetDesc().Format == DXGI_FORMAT_R16G16B16A16_FLOAT;  // (RFOM_HDR_SCENE)
+    sd.Format = scene ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
     sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
     sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     sd.Texture2D.MipLevels = 1;
@@ -482,7 +505,7 @@ void hdr_draw(ID3D12Resource* src, u32 bi, u32 s) {
     ID3D12DescriptorHeap* heaps[] = {p.hdr_srv};
     p.list->SetDescriptorHeaps(1, heaps);
     p.list->SetGraphicsRootSignature(p.hdr_root);
-    const float k[4] = {p.hdr_paper / 80.0f, p.hdr_peak / p.hdr_paper, p.hdr_knee, 0.0f};
+    const float k[4] = {p.hdr_paper / 80.0f, p.hdr_peak / p.hdr_paper, p.hdr_knee, scene ? 1.0f : 0.0f};
     p.list->SetGraphicsRoot32BitConstants(0, 4, k, 0);
     p.list->SetGraphicsRootDescriptorTable(1, gsrv);
     p.list->SetPipelineState(p.hdr_pso);
@@ -598,6 +621,11 @@ bool present_live_window_shown() { return g_live_window.load() && p.hwnd && !p.h
 bool present_post_system_dialog() {
     if (!p.hwnd || p.hidden.load() || !IsWindowVisible(p.hwnd)) return false;
     return PostMessageW(p.hwnd, kMsgSystemDialog, 0, 0) != 0;
+}
+
+bool present_post_quit_question() {
+    if (!p.hwnd || p.hidden.load() || !IsWindowVisible(p.hwnd)) return false;
+    return PostMessageW(p.hwnd, kMsgQuit, 0, 0) != 0;
 }
 
 void present_post_settings() {
@@ -1142,9 +1170,18 @@ void label_copy(ID3D12Resource* tex, D3D12_RESOURCE_STATES& state, u32 w, u32 h)
     p.list->CopyTextureRegion(&dst, m, m, 0, &src, nullptr);
 }
 
+bool hdr_scene_on() {
+    static const int mode = [] {
+        const char* e = std::getenv("RFOM_HDR_SCENE");
+        return !e ? 0 : std::strcmp(e, "force") == 0 ? 2 : *e == '1' ? 1 : 0;
+    }();
+    return mode == 2 || (mode == 1 && p.hdr);
+}
+
 bool present_texture(ID3D12Resource* tex, D3D12_RESOURCE_STATES& state, u32 width, u32 height) {
     std::lock_guard<std::mutex> lk(p.m);
     if (!p.ready || p.hidden) return false;
+    if (!p.hdr && tex->GetDesc().Format == DXGI_FORMAT_R16G16B16A16_FLOAT) return false;  // (no copy into an 8-bit swap chain)
     u32 w = std::min(width, p.width), h = std::min(height, p.height);
     u32 s = p.slot;
     wait_fence(p.slot_fence[s]);
@@ -1192,6 +1229,7 @@ bool precompile_screen_preview(const std::string&, u32, u32, u32, u32, double, c
 void present_window_request(bool) {}
 bool present_live_window_shown() { return false; }
 void present_window_poll(u32, u32) {}
+bool present_post_quit_question() { return false; }
 void present_post_settings() {}
 #endif
 

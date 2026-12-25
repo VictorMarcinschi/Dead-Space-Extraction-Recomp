@@ -113,6 +113,7 @@ void feed_fps_request(double fps);
 // queues the dialog and posts to the game window (false: no visible window); the window thread then runs
 // system_dialog_on_window_thread, which shows it (settings::show_message) and delivers the answer.
 bool present_post_system_dialog();
+bool present_post_quit_question();  // "Quit to desktop?" over the picture, yes ends the process; false: no visible window
 void present_post_settings();  // opens the settings overlay (F10) from another thread; nothing without a visible window
 void system_dialog_on_window_thread(void* hwnd);
 // The startup precompile's progress screen (rsx_d3d12.cpp Renderer::precompile), after present_init.
@@ -178,7 +179,7 @@ struct FileOverlay {
     u64 size() const { return host_size + tail.size(); }
 };
 void fs_add_overlay(const std::string& suffix, std::shared_ptr<const FileOverlay> overlay);
-void dse_prompt_texts(const std::filesystem::path& game);  // game_patches.cpp: texts that name console buttons (RFOM_PROMPTS)
+void dse_file_overlay(const std::filesystem::path& game);  // game_patches.cpp: button texts (RFOM_PROMPTS), the main menu's quit button (RFOM_DSE_QUIT)
 
 // PARAM.SFO contents (see param_sfo.cpp).
 struct Sfo {

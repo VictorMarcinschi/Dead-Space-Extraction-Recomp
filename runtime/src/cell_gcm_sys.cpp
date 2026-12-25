@@ -808,7 +808,26 @@ void vblank_lock(float frame_ms) {
     }
 }
 
+// RFOM_FLIP_AHEAD_LOG=1 (diagnostics): how many further frames the game had queued completely when the RSX reached
+// a flip, every 600 flips. The game's immediate vertices live in two buffers, one per frame in turn: with one more
+// frame queued it may already be writing the buffer of the frame that is still drawn.
+std::atomic<u64> g_flips_queued{0};
+void flip_ahead_log() {
+    static const bool on = std::getenv("RFOM_FLIP_AHEAD_LOG") != nullptr;
+    if (!on) return;
+    static u64 executed = 0;
+    static u32 hist[4] = {}, n = 0;
+    executed++;
+    const u64 q = g_flips_queued.load(std::memory_order_acquire);
+    hist[std::min<u64>(q > executed ? q - executed : 0, 3)]++;
+    if (++n < 600) return;
+    log(Log::Info, "flips ahead: of 600 flips %u with no further frame queued, %u with 1, %u with 2, %u with more", hist[0], hist[1], hist[2], hist[3]);
+    for (u32& h : hist) h = 0;
+    n = 0;
+}
+
 void on_flip(rsx::Core& c, u32 buffer) {
+    flip_ahead_log();
     strace::ev('F', nullptr, u32(c.st.flips), buffer);
     g_flip_status.store(0, std::memory_order_release);
     g_last_flip_time_us.store(lv2::host_time_us(), std::memory_order_relaxed);
@@ -1556,6 +1575,7 @@ void cellGcmSetFlip(PPUContext& ctx, u8* base) {
     write_be32(base + at, (1u << 18) | kFlipMethod);
     write_be32(base + at + 4, id);
     write_be32(base + c + 8, at + 8);
+    g_flips_queued.fetch_add(1, std::memory_order_release);
     ctx.r[3] = CELL_OK;
 }
 
@@ -1575,6 +1595,7 @@ void cellGcmSetFlipWithWaitLabel(PPUContext& ctx, u8* base) {
     write_be32(base + at + 16, (1u << 18) | kFlipMethod);
     write_be32(base + at + 20, id);
     write_be32(base + c + 8, at + 24);
+    g_flips_queued.fetch_add(1, std::memory_order_release);
     ctx.r[3] = CELL_OK;
 }
 
