@@ -15,7 +15,8 @@ hook 0x002B8C98
 hook 0x004C7FB4
 
 # Level start (game_patches.cpp dse_level_start_hook): the entry of sub_000D4810(game, level id). With
-# RFOM_DSE_START=M00b Chapter 1 starts in its second part, for testing; without it nothing changes.
+# RFOM_DSE_START=M00b (Chapter 1, second part) or 1 to 10 (a chapter) the first level started is that one, for testing;
+# without it nothing changes.
 hook 0x000D4810
 
 # Main menu, QUIT TO DESKTOP (game_patches.cpp dse_menu_click_hook, RFOM_DSE_QUIT=0 off): the entry of

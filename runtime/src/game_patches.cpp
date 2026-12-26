@@ -172,12 +172,21 @@ bool dse_paused() {
 }
 
 // Dead Space Extraction: 0 = front end (title screen, menus; also after "Quit To Main Menu"), 1 = a level is
-// running, 2 = the pause menu is up or a level is loading. From the paused word (dse_paused) and the app state
-// handler's byte at 0x0064EA18, which is 1 only while a level runs (dse_visible07: 0 / 0 in the front end before
-// and after a level, paused 0 / byte 1 in play, paused 1 / byte 0 in the pause menu and while loading). Read only.
+// running, 2 = the pause menu is up or a level is loading. From the paused word (dse_paused) and the game's app
+// state at 0x007698C0 (the game-state block 0x00769500 + 0x3C0), which is 8 while a level runs: sub_000D5C70, the
+// per-frame update, tests it. The byte at 0x0064EA18 is not enough: that function sets it only while no scripted
+// camera has the view, so it is 0 at the rail cannon that opens Chapter 4, where the left button then sent cross
+// instead of R1 and the cannon did not fire (a player's report, 2026-12-26). Read only.
 int dse_level_state() {
     if (dse_paused()) return 2;
-    return mem::is_committed(0x0064EA18) && mem::base()[0x0064EA18] == 1 ? 1 : 0;
+    static const bool ok = mem::is_committed(0x000D5D44) && mem::is_committed(0x007698C0) &&
+                           read_be32(mem::base() + 0x000D5D40) == 0x801B03C0u &&  // lwz r0,0x3C0(r27)
+                           read_be32(mem::base() + 0x000D5D44) == 0x2F800008u;    // cmpwi cr7,r0,8
+    if (!mem::is_committed(0x0064EA18)) return 0;
+    const bool byte = mem::base()[0x0064EA18] == 1;
+    if (!ok) return byte ? 1 : 0;
+    const bool level = read_be32(mem::base() + 0x007698C0) == 8;
+    return level && (byte || read_be32(mem::base() + 0x00769954) == 0) ? 1 : 0;  // (0x00769954: menus open over the level)
 }
 
 // Texts that name a console button or the console's controller in words ("... START button", "shake ...") get the
@@ -342,25 +351,29 @@ bool game_movie_playing() { return false; }
 // R3's RFOM_GOD / RFOM_INFINITE_AMMO / status file, called at every flip (cell_gcm_sys.cpp). Nothing here.
 void r3_test_tools() {}
 
-// RFOM_DSE_START=M00b (testing, off by default): Chapter 1 starts in its second part. sub_000D4810(game, level id)
-// starts a level; the chapter list asks for M00 (0x01000384) and the game itself goes on to M00b (0x0100044A)
-// through the same function when the first part ends. The hook at its entry changes the id, once per process.
+// RFOM_DSE_START (testing, off by default): the first level that starts is another one. "M00b" is Chapter 1's second
+// part, "1" to "10" a chapter's first level. sub_000D4810(game, level id) starts every level: the menu's CONTINUE passes
+// the id from the chapter table at 0x00643E04 (28 bytes per chapter, id at +12), and the game goes on to a chapter's
+// next part through the same function. The hook at its entry changes the id once per process.
 constexpr u32 kDseLevelStartHook = 0x000D4810;
 void dse_level_start_hook(PPUContext& ctx, u8* base) {
-    static bool armed = [base] {
+    static u32 target = [base]() -> u32 {
         const char* e = std::getenv("RFOM_DSE_START");
-        if (!e || !*e || !std::strcmp(e, "0")) return false;
+        if (!e || !*e || !std::strcmp(e, "0")) return 0;
         const bool bytes = read_be32(base + 0x000D4810) == 0xF821FF41u && read_be32(base + 0x000D4814) == 0x7C0802A6u &&
-                           read_be32(base + 0x000D481C) == 0x8302A840u && read_be32(base + 0x000D4820) == 0x2F840000u;
-        const bool known = !std::strcmp(e, "M00b");
-        log(Log::Info, "game patch: Chapter 1 starts in its second part (RFOM_DSE_START) %s",
-            !bytes ? "off (code bytes differ)" : known ? "on" : "off (only M00b is known)");
-        return bytes && known;
+                           read_be32(base + 0x000D481C) == 0x8302A840u && read_be32(base + 0x000D4820) == 0x2F840000u &&
+                           ld32(base, 0x00643E04 + 12) == 0x01000384u;
+        const int chapter = std::atoi(e);
+        const u32 id = !bytes ? 0 : !std::strcmp(e, "M00b") ? 0x0100044Au
+                     : chapter >= 1 && chapter <= 10 ? ld32(base, 0x00643E04 + u32(chapter - 1) * 28 + 12) : 0;
+        log(Log::Info, "game patch: start at %s (RFOM_DSE_START) %s", e,
+            id ? "on" : !bytes ? "off (code bytes differ)" : "off (M00b or a chapter, 1 to 10)");
+        return id;
     }();
-    if (!armed || u32(ctx.r[4]) != 0x01000384u) return;
-    armed = false;
-    ctx.r[4] = 0x0100044Au;
-    log(Log::Info, "game patch: level M00 requested, M00b started instead (RFOM_DSE_START)");
+    if (!target) return;
+    log(Log::Info, "game patch: level %08X requested, %08X started instead (RFOM_DSE_START)", u32(ctx.r[4]), target);
+    ctx.r[4] = target;
+    target = 0;
 }
 
 void register_game_patches() {

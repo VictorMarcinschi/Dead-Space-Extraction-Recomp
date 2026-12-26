@@ -488,3 +488,19 @@ that ran that task was still leaving the dispatcher. Workers are now counted per
 join waits for the count to reach 0 (2 s limit, then the object is kept and a warning logged). `RFOM_SPURS_EXIT_DELAY_US=<n>` holds
 a worker there for testing: with 1000 the old code stopped at join 20 during start, the new code ran 75 s and more than 6,000 joins at 60
 flips/s. No long session in a window since.
+
+## The rail cannon in Chapter 4 did not fire with the mouse (2026-12-26)
+A player reported that the cannon at the start of Chapter 4 does not shoot. Reproduced headless (dse_cannon03): the left button
+sent cross instead of R1, and Esc and the other keys had their menu meaning too. R1 from a pad script fires, so a controller was
+not affected. Cause: `dse_level_state()` took the byte at 0x0064EA18 for "a level runs", but `sub_000D5C70` sets it only while no
+scripted camera has the view; at the cannon it is 0. The check now reads the app state that function tests, 0x007698C0
+(game-state block + 0x3C0), which is 8 in a level, together with the paused word.
+
+Checked headless with keyboard and mouse input (dse_cannon04): the left button fires both barrels and destroys an asteroid, the
+mouse moves the reticle, Esc pauses and resumes, Quit To Main Menu gives the menu keys back (Enter sends START and cross, the left button
+cross). Not tried with a real controller.
+
+`RFOM_DSE_START` also takes a chapter number now (`4` = Chapter 4; the first level started is replaced once per process). The
+cannon comes about 60 s after the start.
+In a window (dse_visible17): the mouse sent R1 throughout the cannon scene, and the level went on to the section after it
+at 60 flips/s. The controller was not used in that run.
