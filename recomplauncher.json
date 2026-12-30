@@ -6,18 +6,35 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your Dead Space Extraction game folder for PS3 (Europe, NPEB00347), with EBOOT.elf in USRDIR",
-      "help": "The folder with PARAM.SFO and USRDIR. Make EBOOT.elf from your own EBOOT.BIN with RPCS3 (Utilities, Decrypt PS3 Binaries) and leave it next to EBOOT.BIN.",
-      "formats": [{ "type": "folder" }],
-      "check": { "ids": ["NPEB00347"] }
+      "label": "Your Dead Space 2 Limited Edition disc for PS3 (Europe, BLES01040), or the installed Dead Space Extraction (NPEB00347)",
+      "help": "The disc as an ISO file (no disc key needed) or a folder with PS3_GAME, or the installed game's folder with PARAM.SFO and USRDIR.",
+      "formats": [{ "type": "folder" }, { "type": "file", "extensions": ["iso"] }],
+      "check": { "ids": ["BLES01040", "NPEB00347"] }
+    },
+    {
+      "id": "rpcs3",
+      "label": "Your RPCS3 (rpcs3.exe or its folder)",
+      "help": "RPCS3 decrypts the game during setup; your games and settings in it stay as they are. Not needed if your copy has a decrypted EBOOT.elf, or if the setup downloads RPCS3.",
+      "role": "other",
+      "optional": true,
+      "formats": [{ "type": "file", "extensions": ["exe"] }, { "type": "folder" }]
     }
   ],
   "prepare": {
     "program": ["DeadSpaceExtraction.exe"],
-    "args": ["--prepare", "--game={input:game}", "--data", "{data}"],
+    "args": ["--prepare", "--game={input:game}", "--rpcs3={input:rpcs3}", "--data", "{data}"],
     "label": "Builds the game on your PC from your copy",
     "done": ["{data}/build/rfom.exe", "{data}/build/built.txt"],
-    "keeps_copy": true
+    "keeps_copy": true,
+    "options": [
+      {
+        "id": "get_rpcs3",
+        "label": "Download RPCS3 for me",
+        "note": "Tick this if you don't have RPCS3: 37 MB from its page on GitHub, used to decrypt your copy.",
+        "args": ["--get-rpcs3"],
+        "license": { "name": "GPL-2.0", "url": "https://github.com/RPCS3/rpcs3/blob/master/LICENSE" }
+      }
+    ]
   },
   "start": {
     "program": ["DeadSpaceExtraction.exe"],
@@ -171,6 +188,6 @@
       "gpu": "A graphics card with Direct3D 12",
       "storage": "10 GB"
     },
-    "notes": "The game is built on your PC from your own copy. That needs Visual Studio or its Build Tools, with Desktop development with C++ and C++ Clang tools for Windows."
+    "notes": "The game is built on your PC from your own copy. That needs Visual Studio or its Build Tools, with Desktop development with C++ and C++ Clang tools for Windows. RPCS3 decrypts the copy: choose yours, or let the setup download it."
   }
 }

@@ -34,7 +34,7 @@ Not included in the repository; each is installed separately by whoever builds t
 | **DirectX Shader Compiler** (dxc, from the Windows SDK) | compiling the renderer's HLSL shaders | University of Illinois / NCSA Open Source License (with LLVM components under Apache-2.0 with LLVM exception) |
 | **Eclipse Temurin JDK 21** (OpenJDK) | running the single-file Java tools in `tools/` | GPL-2.0 with Classpath Exception |
 | **Ghidra** (National Security Agency) | static analysis of the game's executable; the scripts in `tools/ghidra/` run inside it | Apache-2.0 |
-| **RPCS3** | decrypting the user's own `EBOOT.BIN` (Utilities -> Decrypt PS3 Binaries); run by the user, no RPCS3 code is used or copied | GPL-2.0 |
+| **RPCS3** | unpacking and decrypting the user's own copy of the game (`INSTALL.PKG`, `EBOOT.BIN`); the setup runs the user's RPCS3 or, if they ask for it, one it downloads from RPCS3's GitHub releases. No RPCS3 code is used or copied, and no release here contains it | GPL-2.0 |
 | **Git for Windows** | version control | GPL-2.0 |
 
 Optional, only for the automated test bot in `tools/autoplay/`:

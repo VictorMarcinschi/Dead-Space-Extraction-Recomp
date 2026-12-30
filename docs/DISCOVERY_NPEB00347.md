@@ -14,6 +14,12 @@ EBOOT.BIN had been decrypted.
   PS3_SYSTEM_VER 03.4100, TITLE "Dead Space Extraction (Disc)" (EN / FR / ES variants).
 - DISC.SFO: TITLE_ID **BLES01040**, "Dead Space 2 / Bonus Content", PS3_SYSTEM_VER 03.5000: this is the bonus
   game from the Dead Space 2 Limited Edition disc, installed by that disc as an HDD game.
+- **The retail disc (BLES01040, checked 2026-12-30)** holds the game as `PS3_GAME/PKGDIR/PKG00/INSTALL.PKG` (3,696,852,448
+  bytes, content ID `EP0006-NPEB00347_00-DSEXTRACTIONEDAT`; the last 32 bytes start with the SHA-1 of the rest). Installed
+  with RPCS3 it gives 45 files, 3,696,848,588 bytes, **identical** to the files above (only DISC.SFO is not among them);
+  EBOOT.BIN decrypts to the same EBOOT.elf. So one build serves both copies.
+- The disc's region table: plain 0..6655 and 5,298,816..7,243,967, encrypted between. The package lies at sectors
+  5,307,739..7,112,842, in the second **plain** region: an undecrypted ISO needs no disc key for this game.
 - Trophies: `TROPDIR/NPWR01462_00/TROPHY.TRP` (out of scope: installed, empty, working set).
 
 ## Executable

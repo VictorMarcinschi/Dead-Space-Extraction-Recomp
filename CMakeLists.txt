@@ -303,9 +303,10 @@ endif()
 # DeadSpaceExtraction.exe: the program a release ships (tools/installer/make_release.ps1). Holds no game code:
 # it builds rfom.exe on the player's PC from their own files and starts it. Not part of the default build.
 if(MSVC)
-  add_executable(dse-launcher WIN32 EXCLUDE_FROM_ALL launcher/dse_main.cpp)
+  add_executable(dse-launcher WIN32 EXCLUDE_FROM_ALL
+    launcher/dse_main.cpp launcher/dse_source.cpp launcher/dse_setup_window.cpp)
   set_target_properties(dse-launcher PROPERTIES OUTPUT_NAME DeadSpaceExtraction
     MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   target_compile_definitions(dse-launcher PRIVATE UNICODE _UNICODE)
-  target_link_libraries(dse-launcher PRIVATE bcrypt shell32 user32)
+  target_link_libraries(dse-launcher PRIVATE bcrypt comctl32 ole32 shell32 user32)
 endif()

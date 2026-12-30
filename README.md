@@ -20,21 +20,30 @@ has been played by hand with keyboard and mouse at 60 frames per second; nothing
 
 ## How to play
 
-You need your own copy of the game for PS3 (Europe, NPEB00347), a decrypted `EBOOT.elf` made from it and a C++
-compiler on your PC: see [What you need](#what-you-need).
+You need the game for PS3, from your own Dead Space 2 Limited Edition disc (Europe, BLES01040), and a C++ compiler on
+your PC: see [What you need](#what-you-need). The setup takes the disc as an **ISO image** (no disc key needed) or as a
+**folder**, or the installed game's folder (NPEB00347).
 
-1. Put `EBOOT.elf` next to `EBOOT.BIN` in your game folder's `USRDIR`.
-2. With [RecompLauncher](https://recomplauncher.com): choose your game folder (the one with `PARAM.SFO` and
-   `USRDIR`) and press Set Up, then Play. The release carries a `recomplauncher.json`, which the launcher reads.
-3. Without it: unpack the zip from the Releases page anywhere and run, in that folder,
+1. With [RecompLauncher](https://recomplauncher.com): choose your copy and press Set Up, then Play. The release
+   carries a `recomplauncher.json`, which the launcher reads.
+2. Without it: unpack the zip from the Releases page anywhere and start `DeadSpaceExtraction.exe`. While the game is
+   not built yet, a setup window asks for your copy, shows the progress and starts the game. The folder's path must
+   not contain `& ^ % ! ( )`.
 
-   ```bat
-   start /wait DeadSpaceExtraction.exe --prepare --game="D:\path\to\your\game folder"
-   ```
+The game on the disc is encrypted, and **RPCS3** decrypts it: the setup asks for your `rpcs3.exe`, or downloads RPCS3
+from its GitHub page if you want that. It works with a private copy of the program, so an RPCS3 that is running, its
+games and its settings are left alone. A copy that is already decrypted (`EBOOT.elf` in `USRDIR`) is used as it is and
+needs no RPCS3.
 
-   Then start `DeadSpaceExtraction.exe`. The folder's path must not contain `& ^ % ! ( )`.
+The same from a command line, without windows:
 
-The setup copies your game (3.5 GB) and builds `rfom.exe` from it once, on your PC; later releases build it again
+```bat
+start /wait DeadSpaceExtraction.exe --prepare --game="D:\path\to\disc.iso" --rpcs3="D:\path\to\rpcs3.exe"
+```
+
+`--get-rpcs3` in place of `--rpcs3=...` downloads RPCS3.
+
+The setup copies the game (3.5 GB) and builds `rfom.exe` from it once, on your PC; later releases build it again
 from that copy. Everything the game and the setup write (saves, settings, logs, the build) is in one folder,
 `recompdata` next to the program; `--data <folder>` or the `RECOMPLAUNCHER_DATA` variable moves it.
 `DeadSpaceExtraction.exe` itself contains no game code. To uninstall, delete the folder.
@@ -82,14 +91,16 @@ Chapter 1, "Worlds Apart": the dig site, with the aiming reticle.
 
 ## What you need
 
-- Your own **Dead Space Extraction (NPEB00347)**, as installed by your own Dead Space 2 Limited Edition disc:
-  either a decrypted image of that disc's bonus-content volume or the game's folder (`PARAM.SFO`, `USRDIR/`, ...).
-- **RPCS3** (free) to decrypt one file you own: `USRDIR/EBOOT.BIN` -> `EBOOT.elf` (Utilities -> Decrypt PS3
-  Binaries). The game's NPDRM licence is a free one, so RPCS3 needs no RAP file for it.
+- Your own **Dead Space 2 Limited Edition** disc for PS3 (Europe, **BLES01040**), as an ISO image or a folder, or the
+  **Dead Space Extraction (NPEB00347)** it installs. On the disc the game is the package
+  `PS3_GAME\PKGDIR\PKG00\INSTALL.PKG`; both ways give the same files.
+- **RPCS3** (free) to decrypt it: the setup uses yours or downloads it. The game's NPDRM licence is a free one, so
+  no RAP file is needed. Not needed for a copy that is already decrypted.
 - A Windows 10/11 x64 PC with a CPU that supports AVX2 and a Direct3D 12 GPU.
 - **Build tools:** Visual Studio 2026 (v18) or its Build Tools with the C++ workload and the clang-cl
   component, CMake 3.20+, Ninja, and the Windows SDK (for `dxc`). The Java tools in `tools/` need a JDK 21.
-- About 10 GB of free disk space (game files 3.5 GB, the recompiled code and the build the rest).
+- About 10 GB of free disk space (game files 3.5 GB, the same again for a moment when they come from an ISO, and the
+  build).
 
 ## Building
 
@@ -100,11 +111,13 @@ themselves.
 :: 1. the host tools: recompilers, disc extractor, RSX replay and shader test
 build_tools.cmd
 
-:: 2. your files -> gamedata\NPEB00347\PS3_GAME
-::    (an already-decrypted image needs no key: pass any 32 hex digits)
-build\rfom-discdec.exe --iso <your image> --dkey <key file or hex> --extract gamedata\NPEB00347\PS3_GAME
+:: 2. your disc image or folder -> a decrypted copy in <data>\game\PS3_GAME (the setup program, see "How to play");
+::    or by hand: take the package out of the image, install it in RPCS3 (File, Install Packages), copy
+::    dev_hdd0\game\NPEB00347 to gamedata\NPEB00347\PS3_GAME
+build\rfom-discdec.exe --iso <your image> --extract <folder> --only PS3_GAME/PKGDIR/PKG00
 
-:: 3. decrypt gamedata\NPEB00347\PS3_GAME\USRDIR\EBOOT.BIN with RPCS3 to EBOOT.elf in the same folder
+:: 3. decrypt gamedata\NPEB00347\PS3_GAME\USRDIR\EBOOT.BIN with RPCS3 (Utilities, Decrypt PS3 Binaries) to EBOOT.elf
+::    in the same folder
 
 :: 4. translate the PPU and SPU code to C++
 build\rfom-recomp.exe --elf gamedata\NPEB00347\PS3_GAME\USRDIR\EBOOT.elf --out generated --config tools\recomp\hooks_NPEB00347.txt
@@ -120,7 +133,7 @@ build\rfom.exe --elf gamedata\NPEB00347\PS3_GAME\USRDIR\EBOOT.elf --game gamedat
 The pipeline, from your files to the executable:
 
 ```
-your image ──rfom-discdec──▶ gamedata\NPEB00347\PS3_GAME
+disc image ──rfom-discdec──▶ INSTALL.PKG ──RPCS3 install──▶ gamedata\NPEB00347\PS3_GAME
 EBOOT.BIN  ──RPCS3 decrypt──▶ EBOOT.elf
         │
  rfom-recomp      PowerPC ──▶ C++ in generated\        (hooks_NPEB00347.txt: game patches)

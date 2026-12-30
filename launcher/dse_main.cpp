@@ -1,8 +1,13 @@
 // DeadSpaceExtraction.exe: the one program a release ships. It holds no game code.
 //
-//   DeadSpaceExtraction.exe --prepare --game=<folder> [--data <folder>]
+//   DeadSpaceExtraction.exe --prepare --game=<folder or image>
+//                           [--rpcs3=<rpcs3.exe> | --get-rpcs3] [--data <folder>]
 //       builds the game on this PC from the player's own files, without a window and without asking
-//       anything (RecompLauncher's setup step). Prints "progress <0-1> <text>" lines.
+//       anything (RecompLauncher's setup step). Prints "progress <0-1> <text>" lines, and
+//       "wrong-input <game|rpcs3> <reason>" when an answer is missing or wrong. The game is the Dead Space 2
+//       Limited Edition disc (BLES01040; folder or ISO) or the installed game (NPEB00347; dse_source.cpp).
+//   DeadSpaceExtraction.exe --setup [the same arguments]
+//       the same with a window that asks (dse_setup_window.cpp); opens by itself while the game is not built.
 //   DeadSpaceExtraction.exe [--data <folder>] [arguments for the game]
 //       starts the built game.
 //
@@ -12,209 +17,12 @@
 //   build\          rfom.exe and built.txt (build version; written last)
 //   user\           saves, settings.ini, keybindings.txt, shader cache
 //   logs\           the last setup and game logs
+//   rpcs3\          RPCS3, if the player had the setup download it
 //   work\           the build in progress; removed when it is done, and at the start of the next run
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
-#include <bcrypt.h>
-#include <shellapi.h>
-
-#include <algorithm>
-#include <cstdio>
-#include <filesystem>
-#include <fstream>
-#include <functional>
-#include <map>
-#include <sstream>
-#include <string>
-#include <vector>
-
-namespace fs = std::filesystem;
+#include "dse_setup_window.hpp"
+#include "dse_source.hpp"
 
 namespace {
-
-constexpr char kTitleId[] = "NPEB00347";
-constexpr char kEbootSha1[] = "bff381d753083b5093bbef43e4a533c4aa21d58b";
-constexpr char kHelpUrl[] = "https://github.com/VictorMarcinschi/Dead-Space-Extraction-Recomp#what-you-need";
-constexpr unsigned long long kBuildSpace = 1ull << 30;  // the work folder stays under 0.5 GB
-
-// Exit codes (1 to 125, not 3, 5 or 9: a crash can look like those).
-enum : int { kOk = 0, kFailed = 1, kUsage = 2, kWrongInput = 10, kNoTools = 11, kNoSpace = 12, kBadFolder = 13, kNotBuilt = 20 };
-
-HANDLE g_out = nullptr;
-bool g_out_console = false;
-FILE* g_log = nullptr;
-
-std::string utf8(const std::wstring& w) {
-    if (w.empty()) return {};
-    const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), nullptr, 0, nullptr, nullptr);
-    std::string s(size_t(n), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), s.data(), n, nullptr, nullptr);
-    return s;
-}
-
-std::wstring wide(const std::string& s) {
-    if (s.empty()) return {};
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
-    std::wstring w(size_t(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), n);
-    return w;
-}
-
-std::wstring env(const wchar_t* name) {
-    const DWORD n = GetEnvironmentVariableW(name, nullptr, 0);
-    if (!n) return {};
-    std::wstring v(n, L'\0');
-    v.resize(GetEnvironmentVariableW(name, v.data(), n));
-    return v;
-}
-
-void open_output() {
-    g_out = GetStdHandle(STD_OUTPUT_HANDLE);
-    if ((!g_out || g_out == INVALID_HANDLE_VALUE) && AttachConsole(ATTACH_PARENT_PROCESS))
-        g_out = CreateFileW(L"CONOUT$", GENERIC_WRITE | GENERIC_READ, FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (g_out == INVALID_HANDLE_VALUE) g_out = nullptr;
-    DWORD mode;
-    g_out_console = g_out && GetConsoleMode(g_out, &mode);
-}
-
-void log_line(const std::string& s) {
-    if (g_log) { std::fprintf(g_log, "%s\n", s.c_str()); std::fflush(g_log); }
-}
-
-void say(const std::string& s) {
-    log_line(s);
-    if (!g_out) return;
-    const std::string line = s + "\n";
-    DWORD n;
-    if (g_out_console) { const std::wstring w = wide(line); WriteConsoleW(g_out, w.data(), DWORD(w.size()), &n, nullptr); }
-    else WriteFile(g_out, line.data(), DWORD(line.size()), &n, nullptr);
-}
-
-void progress(double at, const std::string& text) {
-    char head[32];
-    std::snprintf(head, sizeof head, "progress %.3f ", at);
-    say(head + text);
-}
-
-int wrong_game(const std::string& reason) {
-    say("wrong-input game " + reason);
-    return kWrongInput;
-}
-
-// logs\<kind>_<time>.log; keeps the newest five of each kind.
-fs::path new_log(const fs::path& data, const wchar_t* kind) {
-    const fs::path dir = data / "logs";
-    std::error_code ec;
-    fs::create_directories(dir, ec);
-    std::vector<fs::path> old;
-    for (const auto& e : fs::directory_iterator(dir, ec))
-        if (e.path().filename().wstring().rfind(std::wstring(kind) + L"_", 0) == 0) old.push_back(e.path());
-    std::sort(old.begin(), old.end());
-    for (size_t i = 0; i + 4 < old.size(); i++) fs::remove(old[i], ec);
-    SYSTEMTIME t;
-    GetLocalTime(&t);
-    wchar_t name[64];
-    swprintf_s(name, L"%s_%04u%02u%02u_%02u%02u%02u.log", kind, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
-    return dir / name;
-}
-
-std::string read_text(const fs::path& p) {
-    std::ifstream in(p, std::ios::binary);
-    std::stringstream s;
-    s << in.rdbuf();
-    return s.str();
-}
-
-std::string trim(std::string s) {
-    while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ')) s.pop_back();
-    return s;
-}
-
-std::string sha1_hex(const fs::path& p) {
-    std::string data = read_text(p);
-    UCHAR h[20];
-    if (BCryptHash(BCRYPT_SHA1_ALG_HANDLE, nullptr, 0, reinterpret_cast<PUCHAR>(data.data()), ULONG(data.size()), h, sizeof h) != 0) return {};
-    std::string hex;
-    char b[3];
-    for (UCHAR c : h) { std::snprintf(b, sizeof b, "%02x", c); hex += b; }
-    return hex;
-}
-
-// ---- child processes ----
-
-// One argument, quoted by the rules CommandLineToArgvW reads.
-std::wstring quote(const std::wstring& a) {
-    if (!a.empty() && a.find_first_of(L" \t\"") == std::wstring::npos) return a;
-    std::wstring q = L"\"";
-    size_t slashes = 0;
-    for (wchar_t c : a) {
-        if (c == L'\\') { slashes++; continue; }
-        q.append(c == L'"' ? slashes * 2 + 1 : slashes, L'\\');
-        slashes = 0;
-        q += c;
-    }
-    q.append(slashes * 2, L'\\');
-    return q + L"\"";
-}
-
-std::wstring command(const std::vector<std::wstring>& args) {
-    std::wstring s;
-    for (const auto& a : args) s += (s.empty() ? L"" : L" ") + quote(a);
-    return s;
-}
-
-// Runs a program without a window and hands its output (stdout and stderr) to `on_data`. -1: did not start.
-int run(std::wstring cmd, const fs::path& cwd, const std::wstring& env_block, DWORD priority,
-        const std::function<void(const char*, size_t)>& on_data) {
-    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
-    HANDLE rd, wr;
-    if (!CreatePipe(&rd, &wr, &sa, 0)) return -1;
-    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
-    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
-    STARTUPINFOW si{sizeof si};
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = nul;
-    si.hStdOutput = si.hStdError = wr;
-    PROCESS_INFORMATION pi{};
-    const BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | priority,
-                                   env_block.empty() ? nullptr : const_cast<wchar_t*>(env_block.data()),
-                                   cwd.empty() ? nullptr : cwd.c_str(), &si, &pi);
-    CloseHandle(wr);
-    if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
-    if (!ok) { CloseHandle(rd); return -1; }
-    char buf[8192];
-    DWORD n;
-    while (ReadFile(rd, buf, sizeof buf, &n, nullptr) && n) on_data(buf, n);
-    CloseHandle(rd);
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    DWORD code = 1;
-    GetExitCodeProcess(pi.hProcess, &code);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return int(code);
-}
-
-// As run(), line by line into the log and to `on_line`.
-int run_lines(const std::vector<std::wstring>& args, const fs::path& cwd, const std::wstring& env_block,
-              const std::function<void(const std::string&)>& on_line) {
-    log_line("> " + utf8(command(args)));
-    std::string line;
-    auto flush = [&] {
-        if (line.empty()) return;
-        log_line(line);
-        if (on_line) on_line(line);
-        line.clear();
-    };
-    const int rc = run(command(args), cwd, env_block, BELOW_NORMAL_PRIORITY_CLASS, [&](const char* p, size_t n) {
-        for (size_t i = 0; i < n; i++)
-            if (p[i] == '\n' || p[i] == '\r') flush();
-            else line += p[i];
-    });
-    flush();
-    log_line("exit code " + std::to_string(rc));
-    return rc;
-}
 
 // ---- the compiler ----
 
@@ -274,82 +82,6 @@ bool find_tools(Tools& t) {
     return false;
 }
 
-// ---- the player's copy ----
-
-// The folder that holds PARAM.SFO and USRDIR: the one picked, its PS3_GAME, or the parent of a picked USRDIR.
-fs::path game_folder(const fs::path& picked) {
-    std::error_code ec;
-    for (const fs::path& p : {picked, picked / "PS3_GAME", picked.parent_path()})
-        if (fs::exists(p / "PARAM.SFO", ec) && fs::is_directory(p / "USRDIR", ec)) return p;
-    return {};
-}
-
-int check_copy(const fs::path& picked, fs::path& folder) {
-    std::error_code ec;
-    folder = game_folder(picked);
-    if (folder.empty()) return wrong_game("That folder has no PARAM.SFO and USRDIR in it. Choose the game's own folder (NPEB00347 or PS3_GAME).");
-    if (read_text(folder / "PARAM.SFO").find(kTitleId) == std::string::npos)
-        return wrong_game("That is another game. This needs Dead Space Extraction, NPEB00347 (Europe).");
-    const fs::path elf = folder / "USRDIR" / "EBOOT.elf";
-    if (!fs::exists(elf, ec))
-        return wrong_game("USRDIR has no EBOOT.elf. Make it from your EBOOT.BIN with RPCS3 (Utilities, Decrypt PS3 Binaries), put it next to EBOOT.BIN and choose the folder again.");
-    const std::string sha = sha1_hex(elf);
-    log_line("EBOOT.elf SHA-1 " + sha);
-    if (sha != kEbootSha1)
-        return wrong_game("EBOOT.elf is not the decrypted program of NPEB00347 version 01.00. Decrypt EBOOT.BIN from your copy again with RPCS3.");
-    return kOk;
-}
-
-struct CopyItem { fs::path from, to; unsigned long long size; };
-
-// The files of `src` that `dst` does not have yet with the same size and time.
-std::vector<CopyItem> files_to_copy(const fs::path& src, const fs::path& dst) {
-    std::vector<CopyItem> v;
-    std::error_code ec;
-    if (fs::equivalent(src, dst, ec)) return v;
-    for (const auto& e : fs::recursive_directory_iterator(src)) {
-        if (!e.is_regular_file()) continue;
-        const fs::path to = dst / fs::relative(e.path(), src);
-        if (fs::exists(to, ec) && fs::file_size(to, ec) == e.file_size() && fs::last_write_time(to, ec) == e.last_write_time()) continue;
-        v.push_back({e.path(), to, e.file_size()});
-    }
-    return v;
-}
-
-struct CopyState { unsigned long long before, total; int shown; };
-
-DWORD CALLBACK copy_progress(LARGE_INTEGER, LARGE_INTEGER done, LARGE_INTEGER, LARGE_INTEGER, DWORD, DWORD, HANDLE, HANDLE, LPVOID p) {
-    auto* s = static_cast<CopyState*>(p);
-    const double part = s->total ? double(s->before + done.QuadPart) / double(s->total) : 1.0;
-    if (int(part * 50) != s->shown) {
-        s->shown = int(part * 50);
-        progress(0.02 + 0.08 * part, "Copying your game files");
-    }
-    return PROGRESS_CONTINUE;
-}
-
-bool copy_all(const std::vector<CopyItem>& items) {
-    CopyState st{0, 0, -1};
-    for (const auto& i : items) st.total += i.size;
-    std::error_code ec;
-    for (const auto& i : items) {
-        fs::create_directories(i.to.parent_path(), ec);
-        const fs::path part = i.to.wstring() + L".part";  // never a half file under the real name
-        SetFileAttributesW(i.to.c_str(), FILE_ATTRIBUTE_NORMAL);
-        if (!CopyFileExW(i.from.c_str(), part.c_str(), copy_progress, &st, nullptr, 0)) {
-            say("Could not copy " + utf8(i.from.wstring()) + " (Windows error " + std::to_string(GetLastError()) + ").");
-            return false;
-        }
-        SetFileAttributesW(part.c_str(), FILE_ATTRIBUTE_NORMAL);
-        if (!MoveFileExW(part.c_str(), i.to.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-            say("Could not write " + utf8(i.to.wstring()) + ".");
-            return false;
-        }
-        st.before += i.size;
-    }
-    return true;
-}
-
 // ---- the build ----
 
 int compile_jobs() {
@@ -378,11 +110,15 @@ int failed(const char* what, const fs::path& log) {
     return kFailed;
 }
 
-int prepare(const fs::path& install, const fs::path& data, const fs::path& picked) {
+int prepare(const fs::path& install, const fs::path& data, const Answers& answers) {
     std::error_code ec;
     fs::create_directories(data, ec);
     const fs::path log = new_log(data, L"setup");
     g_log = _wfopen(log.c_str(), L"wb");
+
+    // RPCS3 reads this as the place of its games and settings; the private copy must not use the player's.
+    SetEnvironmentVariableW(L"RPCS3_CONFIG_DIR", nullptr);
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);  // inherited: no crash box from a child
 
     // Everything started from here ends with this program, so a cancelled setup leaves nothing running.
     if (HANDLE job = CreateJobObjectW(nullptr, nullptr)) {
@@ -393,7 +129,7 @@ int prepare(const fs::path& install, const fs::path& data, const fs::path& picke
     }
 
     const fs::path src = install / "src", work = data / "work", game = data / "game", build = data / "build";
-    const fs::path copy = game / "PS3_GAME", copied = game / "copied.txt", stamp = build / "built.txt", exe = build / "rfom.exe";
+    const fs::path copy = game / "PS3_GAME", stamp = build / "built.txt", exe = build / "rfom.exe";
     if (!fs::exists(src / "CMakeLists.txt", ec)) {
         say("The folder src is missing next to this program. Unpack the whole release again.");
         return kFailed;
@@ -407,18 +143,22 @@ int prepare(const fs::path& install, const fs::path& data, const fs::path& picke
     fs::remove_all(work, ec);  // a run that was cancelled
 
     progress(0.0, "Checking your copy of the game");
-    std::vector<CopyItem> todo;
-    if (!picked.empty()) {
-        fs::path folder;
-        if (const int rc = check_copy(picked, folder)) return rc;
-        todo = files_to_copy(folder, copy);
-    } else if (!fs::exists(copied, ec) || sha1_hex(copy / "USRDIR" / "EBOOT.elf") != kEbootSha1) {
+    const bool complete = copy_complete(game);
+    Source source;
+    bool copy_needed = !complete;
+    if (complete && (answers.game.empty() || fs::is_regular_file(answers.game, ec))) {
+        log_line("using the copy of the last setup");
+    } else if (answers.game.empty()) {
         return wrong_game("Choose your copy of the game: the one kept from the last setup is not complete.");
+    } else {
+        if (const int rc = identify(answers, source)) return rc;
+        log_line("source: " + utf8(source.path.wstring()) + (source.inner.empty() ? "" : " : " + source.inner));
+        if (complete && source.kind == Source::kFolder) copy_needed = space_needed(source, copy) > 0;
     }
 
     const std::string version = trim(read_text(src / "build_version.txt")) + " " + kEbootSha1;
     const bool built = fs::exists(exe, ec) && trim(read_text(stamp)) == version;
-    if (built && todo.empty() && fs::exists(copied, ec)) {
+    if (built && !copy_needed) {
         progress(1.0, "Already built");
         return kOk;
     }
@@ -434,8 +174,7 @@ int prepare(const fs::path& install, const fs::path& data, const fs::path& picke
         }
     }
 
-    unsigned long long need = built ? 0 : kBuildSpace;
-    for (const auto& i : todo) need += i.size;
+    unsigned long long need = (built ? 0 : kBuildSpace) + (copy_needed ? space_needed(source, copy) : 0);
     const auto space = fs::space(data, ec);
     if (!ec && space.available < need) {
         say("Not enough free space on this drive: the setup needs " + std::to_string((need >> 30) + 1) + " GB, " +
@@ -443,10 +182,14 @@ int prepare(const fs::path& install, const fs::path& data, const fs::path& picke
         return kNoSpace;
     }
 
-    if (!todo.empty() || !fs::exists(copied, ec)) {
-        fs::remove(copied, ec);
-        if (!copy_all(todo)) return kFailed;
-        std::ofstream(copied) << kTitleId << "\n";
+    if (copy_needed) {
+        const bool decrypt = source.kind == Source::kPackage || source.kind == Source::kImagePackage ||
+                             (!source.has_program && !(source.kind == Source::kFolder && program_ok(copy / "USRDIR" / "EBOOT.elf")));
+        fs::path rpcs3;
+        if (decrypt)
+            if (const int rc = find_rpcs3(answers, data, rpcs3)) return rc;
+        if (const int rc = make_copy(source, game, work, rpcs3)) return rc;
+        fs::remove_all(work, ec);  // RPCS3's private copy
     }
     if (built) {
         progress(1.0, "Ready");
@@ -505,11 +248,7 @@ int prepare(const fs::path& install, const fs::path& data, const fs::path& picke
 int play(const fs::path& data, const std::vector<std::wstring>& extra) {
     std::error_code ec;
     if (!fs::exists(data / "build" / "rfom.exe", ec) || !fs::exists(data / "build" / "built.txt", ec)) {
-        const std::string text = "The game is not built yet. It is built once on your PC from your own copy (NPEB00347).\n\n"
-                                 "Set it up in RecompLauncher, or run in a terminal, in this folder:\n\n"
-                                 "DeadSpaceExtraction.exe --prepare --game=\"<your game folder>\"";
-        say(text);
-        if (env(L"RECOMPLAUNCHER").empty()) MessageBoxW(nullptr, wide(text).c_str(), L"Dead Space Extraction", MB_ICONINFORMATION);
+        say("The game is not built yet. It is built once on your PC from your own copy. Set it up in RecompLauncher, or run DeadSpaceExtraction.exe --setup.");
         return kNotBuilt;
     }
     // Relative paths, for the same reason as in prepare(); the game's working folder is the data folder.
@@ -534,8 +273,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     wchar_t self[4096];
     GetModuleFileNameW(nullptr, self, DWORD(std::size(self)));
     const fs::path install = fs::path(self).parent_path();
-    fs::path data = env(L"RECOMPLAUNCHER_DATA"), game;
-    bool do_prepare = false;
+    fs::path data = env(L"RECOMPLAUNCHER_DATA");
+    Answers answers;
+    bool do_prepare = false, do_setup = false;
     std::vector<std::wstring> extra;
     for (int i = 1; i < argc; i++) {
         const std::wstring a = argv[i];
@@ -546,18 +286,28 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             return false;
         };
         if (a == L"--prepare") do_prepare = true;
-        else if (value(L"--data", data) || value(L"--game", game)) continue;
+        else if (a == L"--setup") do_setup = true;
+        else if (a == L"--get-rpcs3") answers.get_rpcs3 = true;
+        else if (value(L"--data", data) || value(L"--game", answers.game) || value(L"--rpcs3", answers.rpcs3)) continue;
         else extra.push_back(a);
     }
     if (data.empty()) data = install / "recompdata";
     std::error_code ec;
     data = fs::absolute(data, ec).lexically_normal();
-    if (!game.empty()) game = fs::absolute(game, ec).lexically_normal();
-    if (!game.empty() && !game.has_filename()) game = game.parent_path();  // a trailing backslash
+    for (fs::path* p : {&answers.game, &answers.rpcs3}) {
+        if (p->empty()) continue;
+        *p = fs::absolute(*p, ec).lexically_normal();
+        if (!p->has_filename() && p->has_relative_path()) *p = p->parent_path();  // a trailing backslash
+    }
     try {
-        if (!do_prepare) return play(data, extra);
-        if (!extra.empty()) { say("Unknown argument: " + utf8(extra[0])); return kUsage; }
-        return prepare(install, data, game);
+        if (do_prepare) {
+            if (!extra.empty()) { say("Unknown argument: " + utf8(extra[0])); return kUsage; }
+            return prepare(install, data, answers);
+        }
+        const bool built = fs::exists(data / "build" / "rfom.exe", ec) && fs::exists(data / "build" / "built.txt", ec);
+        if (do_setup || (!built && env(L"RECOMPLAUNCHER").empty()))
+            if (!setup_window(self, data, answers)) return do_setup ? kOk : kNotBuilt;
+        return play(data, extra);
     } catch (const std::exception& e) {
         say(std::string("The setup stopped: ") + e.what());
         return kFailed;

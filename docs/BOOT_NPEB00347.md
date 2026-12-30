@@ -504,3 +504,18 @@ cross). Not tried with a real controller.
 cannon comes about 60 s after the start.
 In a window (dse_visible17): the mouse sent R1 throughout the cannon scene, and the level went on to the section after it
 at 60 flips/s. The controller was not used in that run.
+
+## Setup from the Dead Space 2 disc (2026-12-30)
+`DeadSpaceExtraction.exe` takes the BLES01040 disc (folder or ISO, encrypted or not), the installed game, or an image of its
+files (`launcher/dse_source.cpp`); `--setup` asks with a window (`dse_setup_window.cpp`), which also opens while the game is not
+built. `INSTALL.PKG` and `EBOOT.BIN` are decrypted by RPCS3 (`--headless --installpkg` / `--decrypt`), chosen with `--rpcs3=`
+or downloaded with `--get-rpcs3` (one fixed build, checked by its SHA-256).
+
+- **RPCS3 runs as a private copy** (exe, DLLs, `qt6`) in the work folder: only one instance may use a folder, and the user's library
+  stays untouched. `RPCS3_CONFIG_DIR` is cleared for it, or it would use the user's folder after all.
+- **RPCS3's exit code is not used**: after a complete install it can crash on the way out (0xC0000409). The files are counted and the
+  EBOOT.elf hash checked instead. The package's own SHA-1 is checked before unpacking.
+- A usable `EBOOT.elf` (or a decrypted `EBOOT.BIN`) is taken as it is. One with other bytes is made again from `EBOOT.BIN`.
+
+Test image: rebuilt from the disc's IRD, files and key; its encrypted region has the IRD's checksum (the system update file, in the
+last region, was missing).
