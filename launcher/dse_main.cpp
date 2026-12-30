@@ -2,12 +2,15 @@
 //
 //   DeadSpaceExtraction.exe --prepare --game=<folder or image>
 //                           [--rpcs3=<rpcs3.exe> | --get-rpcs3] [--data <folder>]
+//                           [--accept-msvc-license --accept-sdk-license]
 //       builds the game on this PC from the player's own files, without a window and without asking
 //       anything (RecompLauncher's setup step). Prints "progress <0-1> <text>" lines, and
 //       "wrong-input <game|rpcs3> <reason>" when an answer is missing or wrong. The game is the Dead Space 2
 //       Limited Edition disc (BLES01040; folder or ISO) or the installed game (NPEB00347; dse_source.cpp).
+//       Without Visual Studio, the two --accept switches let it download Microsoft's compiler (toolchain.ps1).
 //   DeadSpaceExtraction.exe --setup [the same arguments]
-//       the same with a window that asks (dse_setup_window.cpp); opens by itself while the game is not built.
+//       the same with a window that asks (dse_setup_window.cpp); opens by itself while the game is not built,
+//       also when RecompLauncher starts the game.
 //   DeadSpaceExtraction.exe [--data <folder>] [arguments for the game]
 //       starts the built game.
 //
@@ -17,6 +20,7 @@
 //   build\          rfom.exe and built.txt (build version; written last)
 //   user\           saves, settings.ini, keybindings.txt, shader cache
 //   logs\           the last setup and game logs
+//   compiler\       Microsoft's compiler, if the player had the setup download it
 //   rpcs3\          RPCS3, if the player had the setup download it
 //   work\           the build in progress; removed when it is done, and at the start of the next run
 #include "dse_setup_window.hpp"
@@ -29,6 +33,7 @@ namespace {
 struct Tools {
     std::wstring env_block;  // the Visual Studio x64 environment
     fs::path cmake, ninja;
+    bool own_runtime = false;  // link the C++ runtime into the game: this PC may not have it
 };
 
 fs::path find_on_path(const std::wstring& path, const wchar_t* exe) {
@@ -38,6 +43,7 @@ fs::path find_on_path(const std::wstring& path, const wchar_t* exe) {
 }
 
 bool find_tools(Tools& t) {
+    if (env(L"DSE_TOOLCHAIN") == L"download") return false;  // testing: as if there were no Visual Studio
     std::wstring pf86 = env(L"ProgramFiles(x86)");
     if (pf86.empty()) pf86 = L"C:\\Program Files (x86)";
     const fs::path installer = fs::path(pf86) / "Microsoft Visual Studio" / "Installer";
@@ -58,6 +64,7 @@ bool find_tools(Tools& t) {
         if (run(cmd, {}, {}, 0, [&](const char* p, size_t n) { raw.append(p, n); }) != 0) continue;
         const std::wstring text(reinterpret_cast<const wchar_t*>(raw.data()), raw.size() / 2);
         std::wstring path;
+        bool sdk = false;
         t.env_block.clear();
         for (size_t p = 0; p < text.size();) {
             size_t e = text.find(L'\n', p);
@@ -67,6 +74,7 @@ bool find_tools(Tools& t) {
             while (!l.empty() && l.back() == L'\r') l.pop_back();
             if (l.find(L'=') == std::wstring::npos) continue;
             if (_wcsnicmp(l.c_str(), L"PATH=", 5) == 0) path = l.substr(5);
+            if (_wcsnicmp(l.c_str(), L"WindowsSdkDir=", 14) == 0) sdk = true;
             t.env_block += l + L'\0';
         }
         t.env_block += L'\0';
@@ -75,11 +83,62 @@ bool find_tools(Tools& t) {
         if (!fs::exists(t.cmake, ec)) t.cmake = find_on_path(path, L"cmake.exe");
         t.ninja = vs_cmake / "Ninja" / "ninja.exe";
         if (!fs::exists(t.ninja, ec)) t.ninja = find_on_path(path, L"ninja.exe");
-        if (t.cmake.empty() || t.ninja.empty() || path.empty()) continue;
+        if (t.cmake.empty() || t.ninja.empty() || path.empty() || !sdk) continue;
         log_line("compiler: " + utf8(clang.wstring()));
         return true;
     }
     return false;
+}
+
+// The compiler an earlier setup downloaded to `dir`, whole and the one this release names.
+bool own_tools_ready(const fs::path& src, const fs::path& dir) {
+    return trim(read_text(dir / "complete.txt")) == sha1_hex(src / "launcher" / "toolchain.txt");
+}
+
+int download_tools(const fs::path& src, const fs::path& dir) {
+    wchar_t sys[MAX_PATH];
+    GetSystemDirectoryW(sys, MAX_PATH);
+    std::string last;
+    const int rc = run_lines({(fs::path(sys) / "WindowsPowerShell" / "v1.0" / "powershell.exe").wstring(), L"-NoProfile", L"-NonInteractive",
+                              L"-ExecutionPolicy", L"Bypass", L"-File", (src / "launcher" / "toolchain.ps1").wstring(), L"-Folder", dir.wstring()},
+                             {}, {}, [&](const std::string& l) {
+        double at;
+        int skip = 0;
+        if (std::sscanf(l.c_str(), "progress %lf %n", &at, &skip) == 1 && skip) progress(0.01 + 0.07 * at, l.substr(size_t(skip)));
+        else last = l;
+    });
+    if (rc == 0 && own_tools_ready(src, dir)) { g_progress_from = 0.08; return kOk; }
+    say(last.empty() ? "The compiler could not be set up." : last);
+    return kFailed;
+}
+
+// The build sees the downloaded tools and nothing of a compiler that is installed.
+void use_own_tools(const fs::path& src, const fs::path& dir, Tools& t) {
+    std::string version;
+    std::istringstream list(read_text(src / "launcher" / "toolchain.txt"));
+    for (std::string l; version.empty() && std::getline(list, l);)
+        if (l.rfind("msc-version\t", 0) == 0) version = trim(l.substr(12));
+    const std::wstring d = dir.wstring(), windows = env(L"SystemRoot");
+    struct NoCase { bool operator()(const std::wstring& a, const std::wstring& b) const { return _wcsicmp(a.c_str(), b.c_str()) < 0; } };
+    std::map<std::wstring, std::wstring, NoCase> vars;
+    wchar_t* const all = GetEnvironmentStringsW();
+    for (const wchar_t* p = all; *p; p += wcslen(p) + 1)
+        if (const wchar_t* eq = wcschr(p + 1, L'=')) vars[std::wstring(p, eq)] = eq + 1;
+    FreeEnvironmentStringsW(all);
+    for (const wchar_t* v : {L"VCINSTALLDIR", L"VCToolsInstallDir", L"VSINSTALLDIR", L"WindowsSdkDir", L"WindowsSdkVerBinPath", L"_CL_", L"LINK", L"_LINK_", L"CC", L"CXX", L"CFLAGS", L"CXXFLAGS", L"LDFLAGS"})
+        vars.erase(v);
+    vars[L"PATH"] = d + L"\\bin;" + d + L"\\cmake\\bin;" + windows + L"\\System32;" + windows;
+    const std::wstring inc = d + L"\\sdk\\include\\";
+    vars[L"INCLUDE"] = d + L"\\crt\\include;" + inc + L"ucrt;" + inc + L"um;" + inc + L"shared;" + inc + L"winrt";
+    vars[L"LIB"] = d + L"\\crt\\lib;" + d + L"\\sdk\\lib\\ucrt\\x64;" + d + L"\\sdk\\lib\\um\\x64";
+    vars[L"CL"] = L"-fms-compatibility-version=" + wide(version);  // clang-cl otherwise asks Visual Studio's cl.exe
+    t.env_block.clear();
+    for (const auto& [k, v] : vars) t.env_block += k + L"=" + v + L'\0';
+    t.env_block += L'\0';
+    t.cmake = dir / "cmake" / "bin" / "cmake.exe";
+    t.ninja = dir / "bin" / "ninja.exe";
+    t.own_runtime = true;
+    log_line("compiler: " + utf8(d));
 }
 
 // ---- the build ----
@@ -164,17 +223,24 @@ int prepare(const fs::path& install, const fs::path& data, const Answers& answer
     }
 
     Tools tools;
+    const fs::path own_tools = data / "compiler";
+    bool tools_needed = false;
     if (!built) {
         progress(0.01, "Looking for the C++ compiler");
         if (!find_tools(tools)) {
-            say("The game is built on your PC, and the compiler for that is missing.");
-            say("Install Visual Studio or its Build Tools (free, from Microsoft) with \"Desktop development with C++\" and the component \"C++ Clang tools for Windows\", then press Set Up again.");
-            say(std::string("Details: ") + kHelpUrl);
-            return kNoTools;
+            tools_needed = !own_tools_ready(src, own_tools);
+            if (tools_needed && !(answers.msvc_license && answers.sdk_license)) {
+                say("The game is built on your PC, and the compiler for that is missing.");
+                say("The setup can download it (about 145 MB from Microsoft, nothing is installed in Windows): accept Microsoft's two licenses in the setup, or add --accept-msvc-license --accept-sdk-license.");
+                say("Visual Studio or its Build Tools with \"Desktop development with C++\" and \"C++ Clang tools for Windows\" work too.");
+                say(std::string("Details: ") + kHelpUrl);
+                return kNoTools;
+            }
+            if (!tools_needed) use_own_tools(src, own_tools, tools);
         }
     }
 
-    unsigned long long need = (built ? 0 : kBuildSpace) + (copy_needed ? space_needed(source, copy) : 0);
+    unsigned long long need = (built ? 0 : kBuildSpace) + (tools_needed ? kToolsSpace : 0) + (copy_needed ? space_needed(source, copy) : 0);
     const auto space = fs::space(data, ec);
     if (!ec && space.available < need) {
         say("Not enough free space on this drive: the setup needs " + std::to_string((need >> 30) + 1) + " GB, " +
@@ -182,6 +248,10 @@ int prepare(const fs::path& install, const fs::path& data, const Answers& answer
         return kNoSpace;
     }
 
+    if (tools_needed) {
+        if (const int rc = download_tools(src, own_tools)) return rc;
+        use_own_tools(src, own_tools, tools);
+    }
     if (copy_needed) {
         const bool decrypt = source.kind == Source::kPackage || source.kind == Source::kImagePackage ||
                              (!source.has_program && !(source.kind == Source::kFolder && program_ok(copy / "USRDIR" / "EBOOT.elf")));
@@ -205,9 +275,10 @@ int prepare(const fs::path& install, const fs::path& data, const Answers& answer
     // the system's code page.
     const std::wstring elf = L"..\\game\\PS3_GAME\\USRDIR\\EBOOT.elf";
     const std::wstring rel_src = fs::relative(src, work, ec).wstring();
-    const std::vector<std::wstring> configure = {tools.cmake.wstring(), L"-S", src.wstring(), L"-B", L"build", L"-G", L"Ninja",
+    std::vector<std::wstring> configure = {tools.cmake.wstring(), L"-S", src.wstring(), L"-B", L"build", L"-G", L"Ninja",
         L"-DCMAKE_MAKE_PROGRAM=" + tools.ninja.generic_wstring(), L"-DCMAKE_C_COMPILER=clang-cl", L"-DCMAKE_CXX_COMPILER=clang-cl",
         L"-DCMAKE_BUILD_TYPE=Release"};
+    if (tools.own_runtime) configure.push_back(L"-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded");
     const std::vector<std::wstring> compile = {tools.cmake.wstring(), L"--build", L"build", L"-j", jobs, L"--target"};
     auto with = [](std::vector<std::wstring> v, std::initializer_list<std::wstring> more) { v.insert(v.end(), more); return v; };
 
@@ -248,7 +319,7 @@ int prepare(const fs::path& install, const fs::path& data, const Answers& answer
 int play(const fs::path& data, const std::vector<std::wstring>& extra) {
     std::error_code ec;
     if (!fs::exists(data / "build" / "rfom.exe", ec) || !fs::exists(data / "build" / "built.txt", ec)) {
-        say("The game is not built yet. It is built once on your PC from your own copy. Set it up in RecompLauncher, or run DeadSpaceExtraction.exe --setup.");
+        say("The game is not built yet. It is built once on your PC from your own copy. Start it again and choose your copy, or press Set Up in RecompLauncher.");
         return kNotBuilt;
     }
     // Relative paths, for the same reason as in prepare(); the game's working folder is the data folder.
@@ -288,6 +359,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (a == L"--prepare") do_prepare = true;
         else if (a == L"--setup") do_setup = true;
         else if (a == L"--get-rpcs3") answers.get_rpcs3 = true;
+        else if (a == L"--accept-msvc-license") answers.msvc_license = true;
+        else if (a == L"--accept-sdk-license") answers.sdk_license = true;
         else if (value(L"--data", data) || value(L"--game", answers.game) || value(L"--rpcs3", answers.rpcs3)) continue;
         else extra.push_back(a);
     }
@@ -305,8 +378,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             return prepare(install, data, answers);
         }
         const bool built = fs::exists(data / "build" / "rfom.exe", ec) && fs::exists(data / "build" / "built.txt", ec);
-        if (do_setup || (!built && env(L"RECOMPLAUNCHER").empty()))
-            if (!setup_window(self, data, answers)) return do_setup ? kOk : kNotBuilt;
+        if ((do_setup || !built) && !setup_window(self, data, answers)) return do_setup ? kOk : kNotBuilt;
         return play(data, extra);
     } catch (const std::exception& e) {
         say(std::string("The setup stopped: ") + e.what());

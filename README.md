@@ -20,8 +20,8 @@ has been played by hand with keyboard and mouse at 60 frames per second; nothing
 
 ## How to play
 
-You need the game for PS3, from your own Dead Space 2 Limited Edition disc (Europe, BLES01040), and a C++ compiler on
-your PC: see [What you need](#what-you-need). The setup takes the disc as an **ISO image** (no disc key needed) or as a
+You need the game for PS3, from your own Dead Space 2 Limited Edition disc (Europe, BLES01040): see
+[What you need](#what-you-need). The setup takes the disc as an **ISO image** (no disc key needed) or as a
 **folder**, or the installed game's folder (NPEB00347).
 
 1. With [RecompLauncher](https://recomplauncher.com): choose your copy and press Set Up, then Play. The release
@@ -29,6 +29,9 @@ your PC: see [What you need](#what-you-need). The setup takes the disc as an **I
 2. Without it: unpack the zip from the Releases page anywhere and start `DeadSpaceExtraction.exe`. While the game is
    not built yet, a setup window asks for your copy, shows the progress and starts the game. The folder's path must
    not contain `& ^ % ! ( )`.
+
+The game is compiled on your PC. Without a suitable Visual Studio, the setup offers to download Microsoft's compiler
+(about 145 MB) into its own folder once you accept Microsoft's licenses; nothing is installed in Windows.
 
 The game on the disc is encrypted, and **RPCS3** decrypts it: the setup asks for your `rpcs3.exe`, or downloads RPCS3
 from its GitHub page if you want that. It works with a private copy of the program, so an RPCS3 that is running, its
@@ -41,7 +44,9 @@ The same from a command line, without windows:
 start /wait DeadSpaceExtraction.exe --prepare --game="D:\path\to\disc.iso" --rpcs3="D:\path\to\rpcs3.exe"
 ```
 
-`--get-rpcs3` in place of `--rpcs3=...` downloads RPCS3.
+`--get-rpcs3` in place of `--rpcs3=...` downloads RPCS3. `--accept-msvc-license --accept-sdk-license` accepts Microsoft's
+licenses for the [compiler](https://go.microsoft.com/fwlink/?LinkId=2327714) and the
+[Windows SDK](https://aka.ms/WinSDKLicenseURL), and lets the setup download them if this PC has none.
 
 The setup copies the game (3.5 GB) and builds `rfom.exe` from it once, on your PC; later releases build it again
 from that copy. Everything the game and the setup write (saves, settings, logs, the build) is in one folder,
@@ -97,8 +102,9 @@ Chapter 1, "Worlds Apart": the dig site, with the aiming reticle.
 - **RPCS3** (free) to decrypt it: the setup uses yours or downloads it. The game's NPDRM licence is a free one, so
   no RAP file is needed. Not needed for a copy that is already decrypted.
 - A Windows 10/11 x64 PC with a CPU that supports AVX2 and a Direct3D 12 GPU.
-- **Build tools:** Visual Studio 2026 (v18) or its Build Tools with the C++ workload and the clang-cl
-  component, CMake 3.20+, Ninja, and the Windows SDK (for `dxc`). The Java tools in `tools/` need a JDK 21.
+- **A compiler:** the setup downloads Microsoft's if you have none. An installed Visual Studio (or its Build Tools) with
+  the C++ workload and the component "C++ Clang tools for Windows" is used as it is. To work on the source: Visual Studio
+  2026 (v18) with these, CMake 3.20+, Ninja and the Windows SDK (for `dxc`); the Java tools in `tools/` need a JDK 21.
 - About 10 GB of free disk space (game files 3.5 GB, the same again for a moment when they come from an ISO, and the
   build).
 

@@ -25,6 +25,7 @@ inline constexpr char kTitleId[] = "NPEB00347";
 inline constexpr char kEbootSha1[] = "bff381d753083b5093bbef43e4a533c4aa21d58b";
 inline constexpr char kHelpUrl[] = "https://github.com/VictorMarcinschi/Dead-Space-Extraction-Recomp#what-you-need";
 inline constexpr unsigned long long kBuildSpace = 1ull << 30;  // the work folder stays under 0.5 GB
+inline constexpr unsigned long long kToolsSpace = 1ull << 30;  // the downloaded compiler
 
 // Exit codes (1 to 125, not 3, 5 or 9: a crash can look like those).
 enum : int { kOk = 0, kFailed = 1, kUsage = 2, kWrongInput = 10, kNoTools = 11, kNoSpace = 12, kBadFolder = 13, kNotBuilt = 20 };
@@ -32,6 +33,7 @@ enum : int { kOk = 0, kFailed = 1, kUsage = 2, kWrongInput = 10, kNoTools = 11, 
 inline HANDLE g_out = nullptr;
 inline bool g_out_console = false;
 inline FILE* g_log = nullptr;
+inline double g_progress_from = 0;  // where the steps after an extra one (the compiler's download) begin
 
 inline std::string utf8(const std::wstring& w) {
     if (w.empty()) return {};
@@ -81,7 +83,7 @@ inline void say(const std::string& s) {
 
 inline void progress(double at, const std::string& text) {
     char head[32];
-    std::snprintf(head, sizeof head, "progress %.3f ", at);
+    std::snprintf(head, sizeof head, "progress %.3f ", g_progress_from + at * (1 - g_progress_from));
     say(head + text);
 }
 

@@ -51,12 +51,17 @@ $build = @"
 set "PATH=${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer;%PATH%"
 call "$vs\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 cmake -S "$root" -B "$tmp\build" -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release || exit /b 1
-cmake --build "$tmp\build" -j 3 --target dse-launcher || exit /b 1
+cmake --build "$tmp\build" -j 3 --target dse-launcher rfom_runtime || exit /b 1
 "@
 [IO.File]::WriteAllText("$tmp\build.cmd", ($build -replace "`r?`n", "`r`n"), [Text.Encoding]::ASCII)
 & cmd.exe /d /c "$tmp\build.cmd" | Out-File -Encoding utf8 "$out\release_build.log"
 if ($LASTEXITCODE) { throw "building DeadSpaceExtraction.exe failed, see $out\release_build.log" }
 Copy-Item -LiteralPath "$tmp\build\DeadSpaceExtraction.exe" -Destination $dir
+# our own ray tracing shaders, compiled: the compiler the setup downloads has no dxc
+$shaders = @(Get-ChildItem -Path "$tmp\build\shaders\*_cs.h")
+if ($shaders.Count -ne 4) { throw 'the compiled ray tracing shaders are missing (dxc not found?)' }
+New-Item -ItemType Directory -Force "$dir\src\runtime\shaders\prebuilt" | Out-Null
+$shaders | Copy-Item -Destination "$dir\src\runtime\shaders\prebuilt"
 foreach ($f in 'recomplauncher.json', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md') { Copy-Item -LiteralPath "$root\$f" -Destination $dir }
 [IO.File]::WriteAllText("$dir\VERSION.txt", "Dead Space Extraction Recomp v$Version (source revision $rev)`r`n")
 Remove-Item -LiteralPath $tmp -Recurse -Force

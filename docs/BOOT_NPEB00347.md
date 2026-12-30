@@ -505,6 +505,20 @@ cannon comes about 60 s after the start.
 In a window (dse_visible17): the mouse sent R1 throughout the cannon scene, and the level went on to the section after it
 at 60 flips/s. The controller was not used in that run.
 
+## The compiler on a PC without Visual Studio (2026-12-30)
+Without a Visual Studio that has clang-cl and a Windows SDK, `--prepare` ends with code 11 unless both `--accept-msvc-license` and
+`--accept-sdk-license` are given; the setup window and RecompLauncher's ticks add them. `launcher/toolchain.ps1` then fetches the
+files of `launcher/toolchain.txt` (about 145 MB in parts of Microsoft's own packages, each file checked by SHA-256) into
+`recompdata\compiler`, about 600 MB. Nothing is installed in Windows.
+
+- `python -I tools/installer/toolchain_list.py` writes the list anew from the Visual Studio installed here. Needed when Microsoft
+  removes a package, or when the game links another library (`LIBS` there).
+- That build links the **C++ runtime statically** (`CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`): a clean Windows has no `msvcp140.dll`.
+- Those packages have no `dxc`. `make_release.ps1` puts the four compiled ray tracing shaders into `src/runtime/shaders/prebuilt`,
+  used when CMake finds no `dxc`.
+- `DSE_TOOLCHAIN=download` acts as if there were no Visual Studio (testing).
+- The setup window also opens when RecompLauncher starts a game that is not built; closing it gives exit code 20.
+
 ## Setup from the Dead Space 2 disc (2026-12-30)
 `DeadSpaceExtraction.exe` takes the BLES01040 disc (folder or ISO, encrypted or not), the installed game, or an image of its
 files (`launcher/dse_source.cpp`); `--setup` asks with a window (`dse_setup_window.cpp`), which also opens while the game is not

@@ -15,8 +15,14 @@ namespace {
 constexpr wchar_t kTitle[] = L"Dead Space Extraction Setup";
 enum : int { kFirst = 100, kSecond = 101 };
 
+// Links in a question open in the browser.
+HRESULT CALLBACK open_link(HWND w, UINT m, WPARAM, LPARAM link, LONG_PTR) {
+    if (m == TDN_HYPERLINK_CLICKED) ShellExecuteW(w, L"open", reinterpret_cast<PCWSTR>(link), nullptr, nullptr, SW_SHOWNORMAL);
+    return S_OK;
+}
+
 // A question with up to two answers and Cancel. Returns kFirst, kSecond or IDCANCEL.
-int ask(PCWSTR icon, const std::wstring& head, const std::wstring& text, const wchar_t* first, const wchar_t* second, const wchar_t* cancel = nullptr) {
+int ask(PCWSTR icon, const std::wstring& head, const std::wstring& text, const wchar_t* first, const wchar_t* second, const wchar_t* cancel = nullptr, bool links = false) {
     TASKDIALOG_BUTTON b[3] = {{kFirst, first}, {kSecond, second}};
     UINT n = second ? 2 : 1;
     if (cancel) b[n++] = {IDCANCEL, cancel};
@@ -27,6 +33,7 @@ int ask(PCWSTR icon, const std::wstring& head, const std::wstring& text, const w
     c.pszMainIcon = icon;
     c.pszMainInstruction = head.c_str();
     c.pszContent = text.c_str();
+    if (links) { c.dwFlags |= TDF_ENABLE_HYPERLINKS; c.pfCallback = open_link; }  // only for fixed text: it reads tags
     c.cButtons = n;
     c.pButtons = b;
     int pressed = IDCANCEL;
@@ -84,6 +91,19 @@ bool ask_rpcs3(const std::string& problem, Answers& answers) {
     }
 }
 
+bool ask_compiler(Answers& answers) {
+    const int a = ask(TD_INFORMATION_ICON, L"A compiler is needed to build the game",
+                      L"The game is built on your PC, and this PC has no suitable C++ compiler. The setup can download Microsoft's (about 145 MB).\n\n"
+                      L"It is kept in the setup's own folder, nothing is installed in Windows, and later updates use it again.\n\n"
+                      L"Microsoft's licenses: <a href=\"https://go.microsoft.com/fwlink/?LinkId=2327714\">Visual Studio Build Tools</a>, "
+                      L"<a href=\"https://aka.ms/WinSDKLicenseURL\">Windows SDK</a>",
+                      L"Accept both licenses and download\nThe setup goes on by itself",
+                      L"Look again\nAfter you installed Visual Studio or its Build Tools with \"Desktop development with C++\" and \"C++ Clang tools for Windows\"",
+                      nullptr, true);
+    if (a == kFirst) answers.msvc_license = answers.sdk_license = true;
+    return a == kFirst || a == kSecond;
+}
+
 // One run of --prepare behind a progress window.
 struct Job {
     std::mutex lock;
@@ -111,6 +131,8 @@ void run_job(Job& j, const fs::path& self, const fs::path& data, const Answers& 
     std::vector<std::wstring> args = {self.wstring(), L"--prepare", L"--game=" + a.game.wstring(), L"--data=" + data.wstring()};
     if (!a.rpcs3.empty()) args.push_back(L"--rpcs3=" + a.rpcs3.wstring());
     if (a.get_rpcs3) args.push_back(L"--get-rpcs3");
+    if (a.msvc_license) args.push_back(L"--accept-msvc-license");
+    if (a.sdk_license) args.push_back(L"--accept-sdk-license");
     std::thread worker([&] {
         j.code = run_lines(args, {}, {}, [&](const std::string& l) {
             std::lock_guard g(j.lock);
@@ -157,6 +179,7 @@ bool setup_window(const fs::path& self, const fs::path& data, Answers answers) {
         }
         if (id == "game") { if (!ask_game(reason, answers.game)) return false; }
         else if (id == "rpcs3") { if (!ask_rpcs3(reason, answers)) return false; }
+        else if (j.code == kNoTools) { if (!ask_compiler(answers)) return false; }
         else if (ask(TD_ERROR_ICON, L"The setup did not finish", wide(all), L"Try again", nullptr, L"Close") != kFirst) return false;
     }
 }

@@ -28,6 +28,22 @@
     "keeps_copy": true,
     "options": [
       {
+        "id": "msvc",
+        "label": "Microsoft's C++ compiler",
+        "note": "Builds the game. Only downloaded if this PC has no suitable Visual Studio (about 145 MB with the Windows SDK), into the game's data folder. Nothing is installed in Windows.",
+        "required": true,
+        "args": ["--accept-msvc-license"],
+        "license": { "name": "Microsoft Visual Studio Build Tools license terms", "url": "https://go.microsoft.com/fwlink/?LinkId=2327714" }
+      },
+      {
+        "id": "winsdk",
+        "label": "Microsoft's Windows SDK",
+        "note": "Goes with the compiler, also only downloaded if this PC does not have it.",
+        "required": true,
+        "args": ["--accept-sdk-license"],
+        "license": { "name": "Windows SDK license terms", "url": "https://aka.ms/WinSDKLicenseURL" }
+      },
+      {
         "id": "get_rpcs3",
         "label": "Download RPCS3 for me",
         "note": "Tick this if you don't have RPCS3: 37 MB from its page on GitHub, used to decrypt your copy.",
@@ -177,7 +193,7 @@
     { "id": "logs", "label": "Open Logs Folder", "open": "logs" }
   ],
   "exit_codes": {
-    "20": "The game isn't built yet. Press Set Up on the game's page."
+    "20": "The game isn't built yet. Press Play again and choose your copy, or press Set Up on the game's page."
   },
   "system": {
     "windows": { "version": "10" },
@@ -188,6 +204,6 @@
       "gpu": "A graphics card with Direct3D 12",
       "storage": "10 GB"
     },
-    "notes": "The game is built on your PC from your own copy. That needs Visual Studio or its Build Tools, with Desktop development with C++ and C++ Clang tools for Windows. RPCS3 decrypts the copy: choose yours, or let the setup download it."
+    "notes": "The game is built on your PC from your own copy. The compiler for that is downloaded from Microsoft if the PC has no suitable Visual Studio. RPCS3 decrypts the copy: choose yours, or let the setup download it."
   }
 }

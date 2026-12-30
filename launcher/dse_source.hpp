@@ -6,6 +6,7 @@ struct Answers {
     fs::path game;           // what the player picked
     fs::path rpcs3;          // rpcs3.exe or its folder
     bool get_rpcs3 = false;  // the player asked for RPCS3 to be downloaded
+    bool msvc_license = false, sdk_license = false;  // accepted: the setup may download Microsoft's compiler
 };
 
 struct Source {
